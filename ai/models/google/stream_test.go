@@ -1194,3 +1194,28 @@ func TestGoogleStreamWebSearchAfterText(t *testing.T) {
 		})
 	}
 }
+
+func TestGoogleStreamFunctionCallsInSeparateChunks(t *testing.T) {
+	model := newServer(t, googleSSE(t, []string{
+		`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_store","args":{"store_id":"store-1"},"id":"call_1"}}]},"index":0}]}`,
+		`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_sku","args":{"sku":"sku-42"},"id":"call_2"}}]},"index":0}]}`,
+		`{"candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"STOP","index":0}]}`,
+	}))
+	stream, err := model.StreamRequest(t.Context(), nil, ai.ModelRequestParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := ai.CollectModelStream(stream, ai.ModelRequestParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, part := range response.Parts {
+		if call, ok := part.(ai.ToolCallPart); ok {
+			names = append(names, call.ToolName+":"+call.ToolCallID)
+		}
+	}
+	if want := []string{"get_store:call_1", "get_sku:call_2"}; !slices.Equal(names, want) {
+		t.Fatalf("tool calls = %v, want %v", names, want)
+	}
+}

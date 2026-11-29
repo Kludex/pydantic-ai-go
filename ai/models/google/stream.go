@@ -97,8 +97,6 @@ func (m *Model) eventStream(
 		codeCallIndex := 0
 		fileSearchIndex := 0
 		fileIndex := 0
-		// toolIndex numbers function calls across the whole stream: Gemini can send parallel
-		// calls one per chunk, each at parts[0], so the in-chunk index would repeat.
 		toolIndex := 0
 		received := false
 		mediaCallID := ""

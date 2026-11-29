@@ -1196,7 +1196,6 @@ func TestGoogleStreamWebSearchAfterText(t *testing.T) {
 }
 
 func TestGoogleStreamFunctionCallsInSeparateChunks(t *testing.T) {
-	// Gemini 3.7 Flash streams parallel function calls one per chunk, each at parts[0].
 	model := newServer(t, googleSSE(t, []string{
 		`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_store","args":{"store_id":"store-1"},"id":"call_1"}}]},"index":0}]}`,
 		`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_sku","args":{"sku":"sku-42"},"id":"call_2"}}]},"index":0}]}`,

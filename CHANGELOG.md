@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ## [Unreleased]
 
+### Fixed
+
+- Google streaming numbers function calls across the whole response, so parallel calls that Gemini 3.7 Flash sends one per chunk no longer fail with `duplicate tool call start for stream part "tool:0"` (#114).
+
 ## [0.8.0] - 2026-11-28
 
 ### Added

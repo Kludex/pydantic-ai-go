@@ -97,6 +97,9 @@ func (m *Model) eventStream(
 		codeCallIndex := 0
 		fileSearchIndex := 0
 		fileIndex := 0
+		// toolIndex numbers function calls across the whole stream: Gemini can send parallel
+		// calls one per chunk, each at parts[0], so the in-chunk index would repeat.
+		toolIndex := 0
 		received := false
 		mediaCallID := ""
 		mediaPendingPartID := ""
@@ -347,7 +350,12 @@ func (m *Model) eventStream(
 				case part.signatureOnly:
 					// Vertex AI reports agentic media-processing steps as signature-only parts that it rejects on replay.
 				default:
-					if !emitPart(yield, part, partPrefix, index, m.providerName) {
+					partIndex := index
+					if part.FunctionCall != nil {
+						partIndex = toolIndex
+						toolIndex++
+					}
+					if !emitPart(yield, part, partPrefix, partIndex, m.providerName) {
 						return
 					}
 				}

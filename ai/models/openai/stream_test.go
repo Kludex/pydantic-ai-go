@@ -364,8 +364,9 @@ func TestStreamErrors(t *testing.T) {
 		model := openai.NewModel("test", openai.WithBaseURL(server.URL), openai.WithHTTPClient(server.Client()),
 			openai.WithChatCompatibility(openai.ChatCompatibility{RequireFinishReason: true}))
 		_, err := collect(t, model, ai.ModelRequestParams{})
-		if err == nil || !strings.Contains(err.Error(), "finish_reason") {
-			t.Fatalf("expected missing finish reason error, got %v", err)
+		var transport *ai.ModelTransportError
+		if !errors.As(err, &transport) || !strings.Contains(err.Error(), "finish_reason") {
+			t.Fatalf("expected missing finish reason transport error, got %v", err)
 		}
 	})
 	t.Run("required finish reason before DONE", func(t *testing.T) {
@@ -374,8 +375,9 @@ func TestStreamErrors(t *testing.T) {
 		model := openai.NewModel("test", openai.WithBaseURL(server.URL), openai.WithHTTPClient(server.Client()),
 			openai.WithChatCompatibility(openai.ChatCompatibility{RequireFinishReason: true}))
 		_, err := collect(t, model, ai.ModelRequestParams{})
-		if err == nil || !strings.Contains(err.Error(), "finish_reason") {
-			t.Fatalf("expected missing finish reason error, got %v", err)
+		var transport *ai.ModelTransportError
+		if !errors.As(err, &transport) || !strings.Contains(err.Error(), "finish_reason") {
+			t.Fatalf("expected missing finish reason transport error, got %v", err)
 		}
 	})
 	t.Run("bad payload", func(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
+	"github.com/Kludex/pydantic-ai-go/ai/internal/inlinesystem"
 	"github.com/Kludex/pydantic-ai-go/ai/models/openai"
 )
 
@@ -199,7 +200,7 @@ func (model *Model) PromptCacheRetention(settings ai.ModelSettings) (time.Durati
 func (model *Model) Request(
 	ctx context.Context, messages []ai.ModelMessage, params ai.ModelRequestParams,
 ) (*ai.ModelResponse, error) {
-	messages, scopedTail := prepareMessages(messages)
+	messages, scopedTail := inlinesystem.Rewrite(messages)
 	ctx, prepared, err := model.prepareParams(ctx, params, scopedTail)
 	if err != nil {
 		return nil, err
@@ -211,7 +212,7 @@ func (model *Model) Request(
 func (model *Model) StreamRequest(
 	ctx context.Context, messages []ai.ModelMessage, params ai.ModelRequestParams,
 ) (iter.Seq2[ai.ModelStreamEvent, error], error) {
-	messages, scopedTail := prepareMessages(messages)
+	messages, scopedTail := inlinesystem.Rewrite(messages)
 	ctx, prepared, err := model.prepareParams(ctx, params, scopedTail)
 	if err != nil {
 		return nil, err

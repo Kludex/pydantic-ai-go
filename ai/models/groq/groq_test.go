@@ -767,3 +767,52 @@ func TestNativeOutputRejectsFunctionTools(t *testing.T) {
 		t.Fatal("expected streamed native output with function tools to be rejected")
 	}
 }
+
+func TestGPTOSSInlineSystemPrompts(t *testing.T) {
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		bodies = append(bodies, body)
+		if request.Header.Get("Accept") == "text/event-stream" {
+			response.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(response, "data: [DONE]\n\n")
+			return
+		}
+		_, _ = io.WriteString(response, `{"id":"r","model":"m","choices":[{"message":{"content":"done"},"finish_reason":"stop"}]}`)
+	}))
+	defer server.Close()
+	messages := []ai.ModelMessage{
+		ai.ModelRequest{Parts: []ai.RequestPart{
+			ai.SystemPromptPart{Content: "standing"}, ai.UserPromptPart{Content: "hello"},
+		}},
+		ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "answer"}}},
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.SystemPromptPart{Content: "later"}}},
+	}
+	for _, test := range []struct{ model, role, content string }{
+		{"openai/gpt-oss-120b", "user", "<system>later</system>"},
+		{"llama-3.3-70b-versatile", "system", "later"},
+	} {
+		bodies = nil
+		model := groq.NewModel(test.model, groq.WithBaseURL(server.URL), groq.WithAPIKey("key"),
+			groq.WithHTTPClient(server.Client()))
+		if _, err := model.Request(t.Context(), messages, ai.ModelRequestParams{}); err != nil {
+			t.Fatal(err)
+		}
+		stream, err := model.StreamRequest(t.Context(), messages, ai.ModelRequestParams{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range stream {
+		}
+		for _, body := range bodies {
+			wire := body["messages"].([]any)
+			first, last := wire[0].(map[string]any), wire[3].(map[string]any)
+			if first["role"] != "system" || last["role"] != test.role || last["content"] != test.content {
+				t.Fatalf("%s: unexpected messages: %#v", test.model, wire)
+			}
+		}
+	}
+}

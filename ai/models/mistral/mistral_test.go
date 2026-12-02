@@ -236,7 +236,7 @@ func TestLarge4ReasoningEffort(t *testing.T) {
 		ai.ThinkingLevelMedium: "medium", ai.ThinkingLevelEnabled: "high", ai.ThinkingLevelHigh: "high",
 		ai.ThinkingLevelXHigh: "high",
 	}
-	for _, name := range []string{"mistral-large-4", "mistral-large-4-0", "mistral-large-4-preview"} {
+	for _, name := range []string{"mistral-large-4", "mistral-large-4-0", "mistral-large-latest", "mistral-large-4-preview"} {
 		for level, effort := range want {
 			var captured map[string]any
 			server := responseServer(t, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`, &captured)

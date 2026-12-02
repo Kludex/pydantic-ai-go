@@ -1,10 +1,12 @@
-package openrouter
+// Package inlinesystem renders mid-conversation system prompts as <system>-tagged user text
+// for providers that do not keep a later system message in place.
+package inlinesystem
 
 import ai "github.com/Kludex/pydantic-ai-go/ai"
 
-// prepareMessages also returns the texts of the user messages rendering the
+// Rewrite also returns the texts of the user messages rendering the
 // request-scoped prompts that end the last request, which the next request leaves out.
-func prepareMessages(messages []ai.ModelMessage) ([]ai.ModelMessage, []string) {
+func Rewrite(messages []ai.ModelMessage) ([]ai.ModelMessage, []string) {
 	prepared := ai.ModelRequestContext{Messages: messages}.Clone().Messages
 	firstRequest := -1
 	for index, message := range prepared {

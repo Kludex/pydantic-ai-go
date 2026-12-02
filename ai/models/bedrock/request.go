@@ -34,8 +34,8 @@ func buildConverseInput(
 		return nil, err
 	}
 	params.Settings = settings
-	if strings.Contains(modelName, "zai.glm-5.3") || isMiniMax(modelName) {
-		// GLM-5.3 and MiniMax stringify nested tool arguments whose schema is a $ref into $defs.
+	if strings.Contains(modelName, "zai.glm-5.3") || isMiniMax(modelName) || strings.HasSuffix(modelName, "deepseek.v3.2") {
+		// GLM-5.3, MiniMax, and DeepSeek V3.2 stringify nested tool arguments whose schema is a $ref into $defs.
 		params = requestschema.Transform(params, jsonschema.InlineDefinitions)
 	}
 	if err := ai.ValidateNativeTools(params.NativeTools); err != nil {

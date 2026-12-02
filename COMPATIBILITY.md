@@ -123,6 +123,14 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `4f624a87b58099fe31fe4cbf19fe11681f9f54e2` | Safe downloads block `192.88.99.2` and `2001::/23`, except its globally reachable assignments |
 | `f1890796f19b2e51fa31d4bee1920a016e86eb00` | Vercel AI user files keep a caller-set `Identifier` across round trips |
 | `10cdc94c17d29e8677b34f401f4e3d0243d4c711` | GPT-Live takes a custom voice through `LiveSettings.VoiceID` or `openai_voice` as `{"id": ...}` |
+| `acbd14a6c7e1712a95addc50b5dddfb10f6f04b5` | OpenAI Chat returns `openai.RequestRejectedError` before sending tools to GPT-5.4 (not Pro) and GPT-5.6 with reasoning on |
+| `aa012ea601fe09c1a6976b901dbd853f2a51cdc1` | Groq sends mid-conversation system prompts to `openai/gpt-oss-*` as `<system>` user text |
+| `bbee45c7d7d87bd36341dfbaa6dee85b9aba0e84` | A Chat stream missing the finish reason `ChatCompatibility.RequireFinishReason` promises returns `ModelTransportError` |
+| `d2b4ca306dc2fab63f52ac12e6dc4ea7050c06d9` | `mistral-large-latest` maps `Thinking` like Mistral Large 4 |
+| `549f19aaae83c399eda6a2982894d6082f666a27` | Bedrock Converse inlines `$defs` for DeepSeek V3.2 |
+| `fe05fb0763e2a8d4c525f1b46366518ccc59c7cf` | AG-UI loads native tool returns ahead of the function calls that follow their native call |
+| `e3bc117dd9cd5e339888b791b00a66c4295bd11e` | AG-UI multimodal content keeps a caller-set `Identifier` across round trips |
+| `8085ad743d6b0b1cbb97c445abe2a745119f2524` | Vercel AI SDK v6+ closes a discarded or interrupted tool call with `tool-input-error`, and loads its `rawInput` |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

@@ -529,22 +529,32 @@ func TestTransformToolLifecycleEdges(t *testing.T) {
 			denied++
 		}
 	}
-	if available != 2 || denied != 2 {
+	if available != 1 || denied != 2 {
 		t.Fatalf("unexpected edge lifecycle: %#v", chunks)
 	}
 	interrupted := false
-	backfilled := false
+	discarded := false
 	for _, chunk := range chunks {
 		if chunk.Type == vercel.ChunkToolOutputAvailable && chunk.ToolCallID == "interrupted" {
 			interrupted = true
 		}
-		if chunk.Type == vercel.ChunkToolInputAvailable && chunk.ToolCallID == "backfill" &&
-			chunk.Input.(map[string]any)["x"] == float64(1) {
-			backfilled = true
+		if chunk.Type == vercel.ChunkToolInputError && chunk.ToolCallID == "backfill" &&
+			chunk.Input.(map[string]any)["x"] == float64(1) && chunk.ErrorText == "done" {
+			discarded = true
 		}
 	}
-	if !interrupted || !backfilled {
+	if !interrupted || !discarded {
 		t.Fatalf("tool lifecycle was not preserved: %#v", chunks)
+	}
+	backfilled := false
+	for chunk, err := range vercel.TransformStreamWithConfig(stream, vercel.StreamConfig{SDKVersion: 5}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		backfilled = backfilled || chunk.Type == vercel.ChunkToolInputAvailable && chunk.ToolCallID == "backfill"
+	}
+	if !backfilled {
+		t.Fatal("v5 discarded call was not backfilled")
 	}
 	v5 := ai.EventStream(func(yield func(ai.StreamEvent, error) bool) {
 		yield(ai.FunctionToolResultEvent{Part: ai.ToolReturnPart{
@@ -645,6 +655,35 @@ func TestTransformErrors(t *testing.T) {
 	}
 	if !flushedNative {
 		t.Fatal("open native tool input was not flushed")
+	}
+	streamedOnly := ai.EventStream(func(yield func(ai.StreamEvent, error) bool) {
+		call := ai.ToolCallPart{ToolName: "streamed", ToolCallID: "streamed", Args: []byte(`{}`)}
+		yield(ai.PartStartEvent{PartID: "streamed", Part: call}, nil)
+		yield(ai.PartEndEvent{PartID: "streamed", Part: call}, nil)
+		yield(ai.PartStartEvent{PartID: "native", Part: ai.NativeToolCallPart{
+			ToolName: "native", ToolCallID: "native", Args: []byte(`{}`),
+		}}, nil)
+		yield(nil, errors.New("stream failed"))
+	})
+	var closed []vercel.Chunk
+	for chunk, err := range vercel.TransformStreamWithConfig(streamedOnly, vercel.StreamConfig{SDKVersion: 6}) {
+		if err != nil {
+			break
+		}
+		if chunk.ToolCallID != "" && (chunk.Type == vercel.ChunkToolInputError ||
+			chunk.Type == vercel.ChunkToolInputAvailable) {
+			closed = append(closed, chunk)
+		}
+	}
+	for chunk, err := range vercel.TransformStreamWithConfig(streamedOnly, vercel.StreamConfig{SDKVersion: 6}) {
+		if err != nil || chunk.Type == vercel.ChunkToolInputError {
+			break
+		}
+	}
+	if len(closed) != 2 || closed[0].Type != vercel.ChunkToolInputError || closed[0].ToolCallID != "streamed" ||
+		closed[0].ErrorText != "Tool execution was interrupted by an error." ||
+		closed[1].Type != vercel.ChunkToolInputAvailable || closed[1].ToolCallID != "native" {
+		t.Fatalf("v6 interrupted calls were not closed: %#v", closed)
 	}
 
 	cancelled := ai.EventStream(func(yield func(ai.StreamEvent, error) bool) {

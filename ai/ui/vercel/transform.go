@@ -300,11 +300,30 @@ func (state *transformState) flushToolInputs(yield func(Chunk, error) bool) bool
 		delete(state.streamedCalls, toolCallID)
 		native := state.streamedNative[toolCallID]
 		delete(state.streamedNative, toolCallID)
+		if !native && state.sdkVersion >= 6 {
+			if !state.toolInputError(yield, part, toolInterruptedByError) {
+				return false
+			}
+			continue
+		}
 		if !state.toolAvailable(yield, part, native) {
 			return false
 		}
 	}
 	return true
+}
+
+// toolInterruptedByError closes a tool call that a run error interrupted.
+const toolInterruptedByError = "Tool execution was interrupted by an error."
+
+// toolInputError closes a call that never ran on SDK v6+; tool-input-available
+// would have the client run it through onToolCall.
+func (state *transformState) toolInputError(yield func(Chunk, error) bool, part ai.ToolCallPart, errorText string) bool {
+	metadata := dumpPartMetadata(part.ID, "", part.ProviderName, part.ProviderDetails, part.ToolKind, nil)
+	return yield(Chunk{
+		Type: ChunkToolInputError, ToolCallID: part.ToolCallID, ToolName: part.ToolName,
+		Input: toolInput(part.Args), ErrorText: errorText, ProviderMetadata: metadata,
+	}, nil)
 }
 
 func (state *transformState) startStep(yield func(Chunk, error) bool) bool {
@@ -397,36 +416,34 @@ func (state *transformState) requestResult(yield func(Chunk, error) bool, part a
 		err := fmt.Errorf("vercel: unsupported tool result part %T", part)
 		return yield(Chunk{Type: ChunkError, ErrorText: err.Error()}, err)
 	}
-	invalidated, invalid := state.invalidatedCalls[toolCallID]
+	result, isReturn := part.(ai.ToolReturnPart)
+	denied := isReturn && result.Outcome == ai.ToolReturnOutcomeDenied
+	inputError, invalid := state.invalidatedCalls[toolCallID]
 	delete(state.invalidatedCalls, toolCallID)
 	streamed, pending := state.streamedCalls[toolCallID]
 	delete(state.streamedCalls, toolCallID)
 	delete(state.streamedNative, toolCallID)
+	if !invalid && pending && state.sdkVersion >= 6 && !denied {
+		// The run discarded a call it streamed but never made available.
+		inputError, invalid = streamed, true
+	}
 	if pending && !invalid && !state.toolAvailable(yield, streamed, native) {
 		return false
 	}
-	if result, ok := part.(ai.ToolReturnPart); ok && result.Outcome == ai.ToolReturnOutcomeDenied &&
-		state.sdkVersion >= 6 {
+	if denied && state.sdkVersion >= 6 {
 		return yield(Chunk{Type: ChunkToolOutputDenied, ToolCallID: toolCallID}, nil)
 	}
 	if invalid {
-		input := toolInput(invalidated.Args)
 		errorText := ""
-		if result, ok := part.(ai.ToolReturnPart); ok {
+		if isReturn {
 			errorText = fmt.Sprint(result.Content)
 		} else {
 			errorText = part.(ai.RetryPromptPart).ModelResponse()
 		}
-		metadata := dumpPartMetadata(
-			invalidated.ID, "", invalidated.ProviderName, invalidated.ProviderDetails, invalidated.ToolKind, nil,
-		)
-		return yield(Chunk{
-			Type: ChunkToolInputError, ToolCallID: toolCallID, ToolName: invalidated.ToolName,
-			Input: input, ErrorText: errorText, ProviderMetadata: metadata,
-		}, nil)
+		return state.toolInputError(yield, inputError, errorText)
 	}
-	if value, ok := part.(ai.ToolReturnPart); ok {
-		return state.toolOutput(yield, value.ToolCallID, value.Content, value.Outcome, native, nil)
+	if isReturn {
+		return state.toolOutput(yield, result.ToolCallID, result.Content, result.Outcome, native, nil)
 	}
 	value := part.(ai.RetryPromptPart)
 	return state.toolOutput(

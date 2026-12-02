@@ -64,7 +64,8 @@ func TestPrepareInput(t *testing.T) {
 				{Type: "source-document", SourceID: "document", MediaType: "application/pdf", Title: "Document"},
 				{Type: "step-start"},
 				{Type: "tool-weather", ToolCallID: "call", State: "output-available", Input: []byte(`{}`), Output: []byte(`{"ok":true}`)},
-				{Type: "tool-fail", ToolCallID: "fail", State: "output-error", ErrorText: "failed"},
+				{Type: "tool-fail", ToolCallID: "fail", State: "output-error", ErrorText: "failed",
+					RawInput: []byte(`{"city":"Paris"}`)},
 				{Type: "tool-deny", ToolCallID: "deny", State: "output-denied"},
 			}},
 			{ID: "user", Role: "user", Parts: []vercel.UIMessagePart{{Type: "text", Text: "continue"}}},
@@ -75,6 +76,11 @@ func TestPrepareInput(t *testing.T) {
 	}
 	if prompt.Content != "continue" || report.StrippedSystemPrompts != 1 || len(history) != 4 {
 		t.Fatalf("unexpected prepared input: %#v %#v %#v", prompt, history, report)
+	}
+	for _, part := range history[0].(ai.ModelResponse).Parts {
+		if call, ok := part.(ai.ToolCallPart); ok && call.ToolCallID == "fail" && string(call.Args) != `{"city":"Paris"}` {
+			t.Fatalf("tool-input-error raw input was not loaded: %s", call.Args)
+		}
 	}
 
 	prompt, history, _, err = vercel.PrepareInput(vercel.RequestData{

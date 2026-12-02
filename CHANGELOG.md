@@ -19,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 - A Chat stream that misses the finish reason `ChatCompatibility.RequireFinishReason` promises returns `ai.ModelTransportError` instead of `openai.APIError`. Both remain fallback-eligible.
 - On Vercel AI SDK v6+, a tool call the run discarded or a run error interrupted closes with `tool-input-error` instead of `tool-input-available`, so the frontend does not run it through `onToolCall`. The adapter loads such a call's `rawInput`.
 
+### Fixed
+
+- AG-UI rejects frontend tools that duplicate directly registered agent tool names with `ErrInvalidInput` and HTTP 400 before streaming.
+
 ## [0.8.0] - 2026-11-28
 
 ### Added

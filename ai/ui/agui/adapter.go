@@ -84,6 +84,13 @@ func (adapter *Adapter[Deps, Output]) RunStream(
 			yield(Event{Type: EventRunError, Message: err.Error()}, err)
 			return
 		}
+		for _, tool := range input.Tools {
+			if adapter.agent.HasRegisteredTool(tool.Name) {
+				err := inputError{fmt.Errorf("agui: frontend tool name %q conflicts with a registered agent tool", tool.Name)}
+				yield(Event{Type: EventRunError, Message: err.Error()}, err)
+				return
+			}
+		}
 		runOptions := append([]ai.RunOption(nil), options...)
 		runOptions = append(runOptions, ai.WithMessageHistory(history), ai.WithConversationID(threadID))
 		if len(input.Tools) > 0 {

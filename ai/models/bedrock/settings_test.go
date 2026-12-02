@@ -316,7 +316,7 @@ func TestNativeOutputSchemaIsJSON(t *testing.T) {
 	}
 }
 
-func TestGLM53AndMiniMaxInlineSchemaDefinitions(t *testing.T) {
+func TestInlineSchemaDefinitions(t *testing.T) {
 	schema := map[string]any{
 		"type":       "object",
 		"properties": map[string]any{"item": map[string]any{"$ref": "#/$defs/Item"}},
@@ -324,6 +324,7 @@ func TestGLM53AndMiniMaxInlineSchemaDefinitions(t *testing.T) {
 	}
 	for model, inlined := range map[string]bool{
 		"us.zai.glm-5.3": true, "zai.glm-5": false, "us.minimax.minimax-m2.5": true, "minimax.minimax-m3.5": false,
+		"deepseek.v3.2": true,
 	} {
 		t.Run(model, func(t *testing.T) {
 			client := &fakeClient{converse: func(

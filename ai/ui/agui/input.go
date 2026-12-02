@@ -346,7 +346,33 @@ func convertMessages(messages []Message, preserveFileData bool) ([]ai.ModelMessa
 			return nil, fmt.Errorf("agui: unsupported message role %q", message.Role)
 		}
 	}
+	for index, message := range converted {
+		if response, ok := message.(ai.ModelResponse); ok {
+			response.Parts = nativeReturnsBeforeFunctionCalls(response.Parts)
+			converted[index] = response
+		}
+	}
 	return converted, nil
+}
+
+// An assistant message lists its tool calls before the results, but a function
+// call ends the model turn and Anthropic rejects a native result after tool_use.
+func nativeReturnsBeforeFunctionCalls(parts []ai.ResponsePart) []ai.ResponsePart {
+	ordered := make([]ai.ResponsePart, 0, len(parts))
+	var calls []ai.ResponsePart
+	for _, part := range parts {
+		switch part.(type) {
+		case ai.ToolCallPart:
+			calls = append(calls, part)
+			continue
+		case ai.NativeToolReturnPart:
+		default:
+			ordered = append(ordered, calls...)
+			calls = calls[:0]
+		}
+		ordered = append(ordered, part)
+	}
+	return append(ordered, calls...)
 }
 
 func encryptedToolMetadata(value string) (ai.ToolPartKind, ai.ToolReturnOutcome) {
@@ -530,6 +556,7 @@ func inputContent(part InputContent) (ai.UserContent, error) {
 	}
 	metadata, _ := part.Metadata.(map[string]any)
 	vendorMetadata, _ := metadata["vendor_metadata"].(map[string]any)
+	identifier, _ := metadata["identifier"].(string)
 	forceDownload := ai.FileDownloadNever
 	if value, ok := metadata["force_download"].(string); ok {
 		forceDownload = ai.FileDownloadMode(value)
@@ -542,7 +569,7 @@ func inputContent(part InputContent) (ai.UserContent, error) {
 			if strings.HasPrefix(part.URL, "data:") {
 				return decodeDataURL(part.URL, vendorMetadata)
 			}
-			return inputURL(part.MimeType, part.URL, forceDownload, vendorMetadata), nil
+			return inputURL(part.MimeType, part.URL, forceDownload, vendorMetadata, identifier), nil
 		}
 		if part.Data == "" {
 			return nil, fmt.Errorf("agui: binary input requires url or data")
@@ -551,7 +578,9 @@ func inputContent(part InputContent) (ai.UserContent, error) {
 		if err != nil {
 			return nil, fmt.Errorf("agui: decode binary input: %w", err)
 		}
-		return ai.BinaryContent{Data: data, MediaType: part.MimeType, VendorMetadata: cloneMap(vendorMetadata)}, nil
+		return ai.BinaryContent{
+			Data: data, MediaType: part.MimeType, VendorMetadata: cloneMap(vendorMetadata), Identifier: identifier,
+		}, nil
 	}
 	if part.Type != "image" && part.Type != "audio" && part.Type != "video" && part.Type != "document" {
 		return nil, fmt.Errorf("agui: unsupported user content type %q", part.Type)
@@ -560,30 +589,34 @@ func inputContent(part InputContent) (ai.UserContent, error) {
 		return nil, fmt.Errorf("agui: %s input requires a url or data source", part.Type)
 	}
 	if part.Source.Type == "url" {
-		return inputURL(part.Source.MimeType, part.Source.Value, forceDownload, vendorMetadata), nil
+		return inputURL(part.Source.MimeType, part.Source.Value, forceDownload, vendorMetadata, identifier), nil
 	}
 	data, err := base64.StdEncoding.DecodeString(part.Source.Value)
 	if err != nil {
 		return nil, fmt.Errorf("agui: decode %s input: %w", part.Type, err)
 	}
 	return ai.BinaryContent{
-		Data: data, MediaType: part.Source.MimeType, VendorMetadata: cloneMap(vendorMetadata),
+		Data: data, MediaType: part.Source.MimeType, VendorMetadata: cloneMap(vendorMetadata), Identifier: identifier,
 	}, nil
 }
 
 func inputURL(
-	mediaType string, url string, forceDownload ai.FileDownloadMode, vendorMetadata map[string]any,
+	mediaType string, url string, forceDownload ai.FileDownloadMode, vendorMetadata map[string]any, identifier string,
 ) ai.UserContent {
-	base := strings.SplitN(mediaType, "/", 2)[0]
-	switch base {
+	vendorMetadata = cloneMap(vendorMetadata)
+	switch strings.SplitN(mediaType, "/", 2)[0] {
 	case "image":
-		return ai.ImageURL{URL: url, MediaType: mediaType, ForceDownload: forceDownload, VendorMetadata: cloneMap(vendorMetadata)}
+		return ai.ImageURL{URL: url, MediaType: mediaType, ForceDownload: forceDownload, VendorMetadata: vendorMetadata,
+			Identifier: identifier}
 	case "audio":
-		return ai.AudioURL{URL: url, MediaType: mediaType, ForceDownload: forceDownload, VendorMetadata: cloneMap(vendorMetadata)}
+		return ai.AudioURL{URL: url, MediaType: mediaType, ForceDownload: forceDownload, VendorMetadata: vendorMetadata,
+			Identifier: identifier}
 	case "video":
-		return ai.VideoURL{URL: url, MediaType: mediaType, ForceDownload: forceDownload, VendorMetadata: cloneMap(vendorMetadata)}
+		return ai.VideoURL{URL: url, MediaType: mediaType, ForceDownload: forceDownload, VendorMetadata: vendorMetadata,
+			Identifier: identifier}
 	default:
-		return ai.DocumentURL{URL: url, MediaType: mediaType, ForceDownload: forceDownload, VendorMetadata: cloneMap(vendorMetadata)}
+		return ai.DocumentURL{URL: url, MediaType: mediaType, ForceDownload: forceDownload,
+			VendorMetadata: vendorMetadata, Identifier: identifier}
 	}
 }
 

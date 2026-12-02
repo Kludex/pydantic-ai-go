@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -17,6 +18,9 @@ import (
 )
 
 // StreamRequest implements ai.StreamingModel using server-sent events.
+// errMissingFinishReason marks a cut-off stream from a provider that promises a finish reason.
+var errMissingFinishReason = errors.New("stream ended without a finish_reason")
+
 func (m *Model) StreamRequest(ctx context.Context, msgs []ai.ModelMessage, params ai.ModelRequestParams) (iter.Seq2[ai.ModelStreamEvent, error], error) {
 	payload, err := m.buildPayload(ctx, msgs, params)
 	if err != nil {
@@ -124,7 +128,8 @@ func (m *Model) eventStream(
 			}
 			if data == "[DONE]" {
 				if m.chatCompatibility.RequireFinishReason && finishReason == "" && ctx.Err() == nil {
-					yield(nil, &APIError{Body: "stream ended without a finish_reason", ProviderName: m.providerName})
+					yield(nil, ai.NewModelTransportError(ctx, m, "read stream",
+						errMissingFinishReason))
 					return
 				}
 				var timestamp time.Time
@@ -352,7 +357,7 @@ func (m *Model) eventStream(
 			return
 		}
 		if m.chatCompatibility.RequireFinishReason && finishReason == "" && ctx.Err() == nil {
-			yield(nil, &APIError{Body: "stream ended without a finish_reason", ProviderName: m.providerName})
+			yield(nil, ai.NewModelTransportError(ctx, m, "read stream", errMissingFinishReason))
 			return
 		}
 		var timestamp time.Time

@@ -64,28 +64,37 @@ func userInputContent(contents []ai.UserContent) []InputContent {
 			inputs = append(inputs, InputContent{Type: "text", Text: content.Text})
 		case ai.BinaryContent:
 			value := base64.StdEncoding.EncodeToString(content.Data)
-			inputs = append(inputs, sourceInput("data", value, content.MediaType, content.VendorMetadata))
+			inputs = append(inputs, sourceInput("data", value, content.MediaType, content.VendorMetadata, content.Identifier))
 		case ai.ImageURL:
-			inputs = append(inputs, sourceInput("url", content.URL, content.MediaType, content.VendorMetadata))
+			inputs = append(inputs, sourceInput("url", content.URL, content.MediaType, content.VendorMetadata, content.Identifier))
 		case ai.AudioURL:
-			inputs = append(inputs, sourceInput("url", content.URL, content.MediaType, content.VendorMetadata))
+			inputs = append(inputs, sourceInput("url", content.URL, content.MediaType, content.VendorMetadata, content.Identifier))
 		case ai.VideoURL:
-			inputs = append(inputs, sourceInput("url", content.URL, content.MediaType, content.VendorMetadata))
+			inputs = append(inputs, sourceInput("url", content.URL, content.MediaType, content.VendorMetadata, content.Identifier))
 		case ai.DocumentURL:
-			inputs = append(inputs, sourceInput("url", content.URL, content.MediaType, content.VendorMetadata))
+			inputs = append(inputs, sourceInput("url", content.URL, content.MediaType, content.VendorMetadata, content.Identifier))
 		}
 	}
 	return inputs
 }
 
-func sourceInput(sourceType string, value string, mediaType string, vendorMetadata map[string]any) InputContent {
+func sourceInput(
+	sourceType string, value string, mediaType string, vendorMetadata map[string]any, identifier string,
+) InputContent {
 	kind := strings.SplitN(mediaType, "/", 2)[0]
 	if kind != "image" && kind != "audio" && kind != "video" {
 		kind = "document"
 	}
 	input := InputContent{Type: kind, Source: &InputContentSource{Type: sourceType, Value: value, MimeType: mediaType}}
+	metadata := map[string]any{}
 	if len(vendorMetadata) > 0 {
-		input.Metadata = map[string]any{"vendor_metadata": cloneMap(vendorMetadata)}
+		metadata["vendor_metadata"] = cloneMap(vendorMetadata)
+	}
+	if identifier != "" {
+		metadata["identifier"] = identifier
+	}
+	if len(metadata) > 0 {
+		input.Metadata = metadata
 	}
 	return input
 }

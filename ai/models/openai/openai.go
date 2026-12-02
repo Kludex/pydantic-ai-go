@@ -666,8 +666,9 @@ func (m *Model) buildPayload(
 		return nil, err
 	}
 	if m.providerName == "openai" && (len(params.Tools) > 0 || params.OutputTool != nil) &&
-		openAIIsGPT6Model(strings.ToLower(m.name)) && openAIModelReasoningActive(m.name, reasoningEffort) {
-		reason := "OpenAI rejects tools, output tools included, while reasoning is enabled on GPT-6 over " +
+		openAIChatToolsRequireReasoningOff(strings.ToLower(m.name)) &&
+		openAIModelReasoningActive(m.name, reasoningEffort) {
+		reason := "OpenAI rejects tools, output tools included, while reasoning is enabled on this model over " +
 			"Chat Completions; use NewResponsesModel"
 		disabled, _ := openAIThinkingEffortForModel(
 			m.providerName, m.name, &ai.ThinkingSettings{Level: ai.ThinkingLevelDisabled},
@@ -1063,6 +1064,12 @@ func openAIIsGPT6Model(modelName string) bool {
 		}
 	}
 	return false
+}
+
+// gpt-5.5 accepts tools at its default effort, and Chat Completions does not serve gpt-5.4-pro.
+func openAIChatToolsRequireReasoningOff(modelName string) bool {
+	return strings.HasPrefix(modelName, "gpt-5.4") && !strings.HasPrefix(modelName, "gpt-5.4-pro") ||
+		strings.HasPrefix(modelName, "gpt-5.6") || openAIIsGPT6Model(modelName)
 }
 
 func openAIGPT6RejectsNoReasoning(modelName string) bool {

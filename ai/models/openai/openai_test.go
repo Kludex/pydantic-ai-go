@@ -295,7 +295,17 @@ func TestGPT6ChatRejectsToolsWhileReasoning(t *testing.T) {
 			params: ai.ModelRequestParams{Tools: tools, Settings: disabled}, rejected: true},
 		{name: "reasoning disabled", model: "gpt-6-sol", params: ai.ModelRequestParams{Tools: tools, Settings: disabled}},
 		{name: "no tools", model: "gpt-6-luna"},
-		{name: "other model", model: "gpt-5.6-sol", params: ai.ModelRequestParams{Tools: tools}},
+		{name: "GPT-5.6", model: "gpt-5.6-sol", params: ai.ModelRequestParams{Tools: tools}, remedy: true,
+			rejected: true},
+		{name: "GPT-5.4 with reasoning", model: "gpt-5.4-mini",
+			params: ai.ModelRequestParams{Tools: tools, Settings: ai.ModelSettings{
+				Thinking: &ai.ThinkingSettings{Level: ai.ThinkingLevelHigh},
+			}}, remedy: true, rejected: true},
+		{name: "GPT-5.4 default", model: "gpt-5.4", params: ai.ModelRequestParams{Tools: tools}},
+		{name: "GPT-5.4 Pro", model: "gpt-5.4-pro", params: ai.ModelRequestParams{Tools: tools, Settings: ai.ModelSettings{
+			Thinking: &ai.ThinkingSettings{Level: ai.ThinkingLevelHigh},
+		}}},
+		{name: "other model", model: "gpt-5.5", params: ai.ModelRequestParams{Tools: tools}},
 		{name: "compatible provider", model: "gpt-6-luna", provider: "compatible",
 			params: ai.ModelRequestParams{Tools: tools}},
 	} {

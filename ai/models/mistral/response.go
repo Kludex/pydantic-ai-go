@@ -129,7 +129,7 @@ func adjustableReasoningModel(name string) bool {
 
 func large4Model(name string) bool {
 	name = strings.ToLower(name)
-	return name == "mistral-large-4" || name == "mistral-large-4-0"
+	return name == "mistral-large-4" || name == "mistral-large-4-0" || name == "mistral-large-latest"
 }
 
 func mistralFinishReason(reason string) ai.FinishReason {

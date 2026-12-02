@@ -524,7 +524,7 @@ func TestTransformEnqueuedMessages(t *testing.T) {
 					ai.TextContent{Text: "look"},
 					ai.BinaryContent{Data: []byte("pdf"), MediaType: "application/pdf"},
 					ai.ImageURL{URL: "https://example.com/a.png", MediaType: "image/png"},
-					ai.AudioURL{URL: "https://example.com/a.mp3", MediaType: "audio/mpeg"},
+					ai.AudioURL{URL: "https://example.com/a.mp3", MediaType: "audio/mpeg", Identifier: "clip"},
 					ai.VideoURL{URL: "https://example.com/a.mp4", MediaType: "video/mp4"},
 					ai.DocumentURL{URL: "https://example.com/a.txt", MediaType: "text/plain",
 						VendorMetadata: map[string]any{"detail": "high"}},
@@ -557,7 +557,8 @@ func TestTransformEnqueuedMessages(t *testing.T) {
 			`{"id":"e-2","role":"user","content":[{"type":"text","text":"look"},` +
 			`{"type":"document","source":{"type":"data","value":"cGRm","mimeType":"application/pdf"}},` +
 			`{"type":"image","source":{"type":"url","value":"https://example.com/a.png","mimeType":"image/png"}},` +
-			`{"type":"audio","source":{"type":"url","value":"https://example.com/a.mp3","mimeType":"audio/mpeg"}},` +
+			`{"type":"audio","source":{"type":"url","value":"https://example.com/a.mp3","mimeType":"audio/mpeg"},` +
+			`"metadata":{"identifier":"clip"}},` +
 			`{"type":"video","source":{"type":"url","value":"https://example.com/a.mp4","mimeType":"video/mp4"}},` +
 			`{"type":"document","source":{"type":"url","value":"https://example.com/a.txt","mimeType":"text/plain"},` +
 			`"metadata":{"vendor_metadata":{"detail":"high"}}}]}]}`
@@ -579,6 +580,7 @@ func TestTransformEnqueuedMessages(t *testing.T) {
 		}
 		reply, request, own := history[0].(ai.ModelResponse), history[1].(ai.ModelRequest), history[2].(ai.ModelResponse)
 		if len(reply.Parts) != 2 || len(request.Parts[0].(ai.UserPromptPart).Contents) != 6 ||
+			request.Parts[0].(ai.UserPromptPart).Contents[3].(ai.AudioURL).Identifier != "clip" ||
 			own.Parts[0].(ai.TextPart).Content != "own" {
 			t.Fatalf("enqueued messages did not load in place: %#v", history)
 		}

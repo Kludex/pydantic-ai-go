@@ -294,6 +294,10 @@ func assistantMessage(
 			}
 			metadata := loadPartMetadata(part.CallProviderMetadata)
 			input := part.Input
+			if len(input) == 0 && part.State == "output-error" && json.Valid(part.RawInput) {
+				// The AI SDK keeps the input of a call closed by tool-input-error as rawInput only.
+				input = part.RawInput
+			}
 			if len(input) == 0 {
 				input = json.RawMessage(`{}`)
 			}

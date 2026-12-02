@@ -15,6 +15,7 @@ import (
 	"time"
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
+	"github.com/Kludex/pydantic-ai-go/ai/internal/inlinesystem"
 	"github.com/Kludex/pydantic-ai-go/ai/models/openai"
 )
 
@@ -234,6 +235,7 @@ func (model *Model) Request(
 	if err := validateMessages(messages); err != nil {
 		return nil, err
 	}
+	messages = model.prepareMessages(messages)
 	response, err := model.ModelWrapper.Request(ctx, messages, prepared)
 	if failed, ok := model.toolUseFailedResponse(err); ok {
 		return failed, nil
@@ -252,11 +254,22 @@ func (model *Model) StreamRequest(
 	if err := validateMessages(messages); err != nil {
 		return nil, err
 	}
+	messages = model.prepareMessages(messages)
 	stream, err := model.ModelWrapper.StreamRequest(ctx, messages, prepared)
 	if failed, ok := model.toolUseFailedResponse(err); ok {
 		return failedResponseEvents(failed), nil
 	}
 	return stream, err
+}
+
+// Groq does not keep a mid-conversation system message in place on gpt-oss, so
+// adding one would only cache the prefix up to the instructions and tools.
+func (model *Model) prepareMessages(messages []ai.ModelMessage) []ai.ModelMessage {
+	if !strings.HasPrefix(model.Name(), "openai/gpt-oss-") {
+		return messages
+	}
+	prepared, _ := inlinesystem.Rewrite(messages)
+	return prepared
 }
 
 func (model *Model) toolUseFailedResponse(err error) (*ai.ModelResponse, bool) {

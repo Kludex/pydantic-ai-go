@@ -121,7 +121,7 @@ func TestPrepareInputSanitizesHistory(t *testing.T) {
 
 func TestPrepareMultimodalInput(t *testing.T) {
 	metadata := map[string]any{
-		"vendor_metadata": map[string]any{"source": "client"}, "force_download": "safe",
+		"vendor_metadata": map[string]any{"source": "client"}, "force_download": "safe", "identifier": "picture",
 	}
 	prompt, history, _, err := agui.PrepareInput(agui.RunAgentInput{Messages: []agui.Message{{
 		ID: "user", Role: "user", Content: []agui.InputContent{
@@ -141,7 +141,8 @@ func TestPrepareMultimodalInput(t *testing.T) {
 			{Type: "document", Source: &agui.InputContentSource{
 				Type: "url", Value: "https://example.com/document.pdf", MimeType: "application/pdf",
 			}},
-			{Type: "image", Source: &agui.InputContentSource{Type: "data", Value: "aW1hZ2U=", MimeType: "image/png"}},
+			{Type: "image", Source: &agui.InputContentSource{Type: "data", Value: "aW1hZ2U=", MimeType: "image/png"},
+				Metadata: map[string]any{"identifier": "photo"}},
 		},
 	}}}, ai.MessageSanitizationOptions{AllowedFileDownloadModes: []ai.FileDownloadMode{ai.FileDownloadSafe}})
 	if err != nil {
@@ -153,6 +154,8 @@ func TestPrepareMultimodalInput(t *testing.T) {
 		prompt.Contents[3].(ai.ImageURL).URL != "https://example.com/legacy.png" ||
 		prompt.Contents[4].(ai.ImageURL).ForceDownload != ai.FileDownloadSafe ||
 		prompt.Contents[4].(ai.ImageURL).VendorMetadata["source"] != "client" ||
+		prompt.Contents[4].(ai.ImageURL).Identifier != "picture" ||
+		prompt.Contents[8].(ai.BinaryContent).Identifier != "photo" ||
 		prompt.Contents[5].(ai.AudioURL).URL != "https://example.com/audio.mp3" ||
 		prompt.Contents[6].(ai.VideoURL).URL != "https://example.com/video.mp4" ||
 		prompt.Contents[7].(ai.DocumentURL).URL != "https://example.com/document.pdf" ||
@@ -1304,5 +1307,31 @@ func TestResumeKeepsLargeNumbers(t *testing.T) {
 	}
 	if content != "9007199254740993" {
 		t.Fatalf("got %q, want the exact number", content)
+	}
+}
+
+func TestPrepareInputKeepsNativeReturnsBeforeFunctionCalls(t *testing.T) {
+	input := agui.RunAgentInput{Messages: []agui.Message{
+		{ID: "assistant", Role: "assistant", ToolCalls: []agui.ToolCall{
+			{ID: "pyd_ai_builtin|anthropic|native", Function: agui.ToolCallFunction{Name: "web_search", Arguments: `{}`}},
+			{ID: "local", Function: agui.ToolCallFunction{Name: "lookup", Arguments: `{}`}},
+		}},
+		{ID: "native-result", Role: "tool", ToolCallID: "pyd_ai_builtin|anthropic|native", Content: "found"},
+		{ID: "local-result", Role: "tool", ToolCallID: "local", Content: "done"},
+		{ID: "user", Role: "user", Content: "continue"},
+	}}
+	_, history, _, err := agui.PrepareInput(input, ai.MessageSanitizationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := history[0].(ai.ModelResponse).Parts
+	if len(parts) != 3 {
+		t.Fatalf("unexpected response: %#v", parts)
+	}
+	_, call := parts[0].(ai.NativeToolCallPart)
+	_, result := parts[1].(ai.NativeToolReturnPart)
+	_, local := parts[2].(ai.ToolCallPart)
+	if !call || !result || !local {
+		t.Fatalf("native return does not follow its call: %#v", parts)
 	}
 }

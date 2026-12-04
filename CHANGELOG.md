@@ -11,10 +11,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 - Groq sends mid-conversation system prompts to `openai/gpt-oss-*` models as `<system>` user text, which keeps the cached prefix intact.
 - `mistral-large-latest` maps `Thinking` to `reasoning_effort` like Mistral Large 4, which it now points at.
 - Bedrock Converse inlines `$defs` in DeepSeek V3.2 tool and output schemas, which it otherwise answers with JSON-string arguments.
+- Local keyword tool search matches words in any script, so queries such as `прогноз` or `接口` find their tools.
+- Bedrock Converse drops sampling settings and caches for 30 minutes on GPT-6.2 Sol and Astra.
 - The AG-UI adapter keeps a caller-set `Identifier` on multimodal content across round trips, and loads native tool returns ahead of the function calls that follow their native call.
 
 ### Changed
 
+- Google sends `videoMetadata` for inline and uploaded files only when their media type is video or unknown.
 - OpenAI Chat returns `openai.RequestRejectedError` before sending tools to GPT-5.4 (not Pro) and GPT-5.6 with reasoning on, as it does for GPT-6.
 - A Chat stream that misses the finish reason `ChatCompatibility.RequireFinishReason` promises returns `ai.ModelTransportError` instead of `openai.APIError`. Both remain fallback-eligible.
 - On Vercel AI SDK v6+, a tool call the run discarded or a run error interrupted closes with `tool-input-error` instead of `tool-input-available`, so the frontend does not run it through `onToolCall`. The adapter loads such a call's `rawInput`.

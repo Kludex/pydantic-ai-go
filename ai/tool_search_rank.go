@@ -8,7 +8,11 @@ import (
 	"sync"
 )
 
-var toolSearchTokenPattern = regexp.MustCompile(`[a-z0-9]+`)
+// Latin letters and ASCII digits form one class and every other letter or number the other, so a Latin word
+// or a number written against another script with no space between, like `GitHub` in `调用GitHub接口`, stays a word.
+var toolSearchTokenPattern = regexp.MustCompile(
+	`[a-zÀ-ÖØ-öø-ʯḀ-ỿ0-9]+|(?:[^\P{L}a-zÀ-ÖØ-öø-ʯḀ-ỿ]|[^\P{N}0-9])+`,
+)
 
 type keywordTool struct{ name, description string }
 

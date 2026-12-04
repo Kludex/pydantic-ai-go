@@ -139,7 +139,7 @@ func TestOpenAIConverseDropsUnsupportedSampling(t *testing.T) {
 	for _, name := range []string{
 		"us.openai.gpt-5.6-sol", "us.openai.gpt-5.6-luna", "us.openai.gpt-5.6-terra",
 		"global.openai.gpt-6-sol", "global.openai.gpt-6-luna", "global.openai.gpt-6-astra", "global.openai.gpt-6.1-sol",
-		"global.openai.gpt-6.1-terra",
+		"global.openai.gpt-6.1-terra", "global.openai.gpt-6.2-sol", "global.openai.gpt-6.2-astra",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if profile := bedrock.NewModel(name).ModelProfile(); profile.DefaultCacheRetention != 30*time.Minute || profile.SupportsCache {

@@ -364,7 +364,7 @@ func (model *Model) convertUserPrompt(ctx context.Context, p ai.UserPromptPart) 
 				MimeType: item.MediaType,
 				Data:     base64.StdEncoding.EncodeToString(item.Data),
 			}}
-			applyGoogleFileMetadata(&filePart, item.VendorMetadata, true)
+			applyGoogleFileMetadata(&filePart, item.VendorMetadata, mayBeVideo(item.MediaType))
 			parts = append(parts, filePart)
 		case ai.ImageURL:
 			filePart, err := model.convertURLFile(ctx, googleURLFile{
@@ -415,8 +415,9 @@ func (model *Model) convertUserPrompt(ctx context.Context, p ai.UserPromptPart) 
 			if model.transport != TransportVertexAI && !strings.HasPrefix(item.FileID, "https://") {
 				return nil, fmt.Errorf("google: Gemini API uploaded file must use an https:// Files API URI, got %q", item.FileID)
 			}
-			filePart := part{FileData: &fileData{MimeType: item.ResolvedMediaType(), FileURI: item.FileID}}
-			applyGoogleFileMetadata(&filePart, item.VendorMetadata, true)
+			mediaType := item.ResolvedMediaType()
+			filePart := part{FileData: &fileData{MimeType: mediaType, FileURI: item.FileID}}
+			applyGoogleFileMetadata(&filePart, item.VendorMetadata, mayBeVideo(mediaType))
 			parts = append(parts, filePart)
 		default:
 			return nil, fmt.Errorf("google: unsupported user content type %T", c)
@@ -463,6 +464,11 @@ func (model *Model) convertURLFile(ctx context.Context, file googleURLFile) (par
 	}
 	applyGoogleFileMetadata(&filePart, file.vendorMetadata, file.videoMetadata)
 	return filePart, nil
+}
+
+// mayBeVideo treats an unknown media type as possibly video, such as a Google file URI without one.
+func mayBeVideo(mediaType string) bool {
+	return strings.HasPrefix(mediaType, "video/") || mediaType == "application/octet-stream"
 }
 
 func applyGoogleFileMetadata(filePart *part, metadata map[string]any, video bool) {

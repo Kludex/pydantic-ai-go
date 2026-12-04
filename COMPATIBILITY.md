@@ -131,6 +131,9 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `fe05fb0763e2a8d4c525f1b46366518ccc59c7cf` | AG-UI loads native tool returns ahead of the function calls that follow their native call |
 | `e3bc117dd9cd5e339888b791b00a66c4295bd11e` | AG-UI multimodal content keeps a caller-set `Identifier` across round trips |
 | `8085ad743d6b0b1cbb97c445abe2a745119f2524` | Vercel AI SDK v6+ closes a discarded or interrupted tool call with `tool-input-error`, and loads its `rawInput` |
+| `0b52adf8a6813d1a783e9e2222771532036c12c7` | Local keyword tool search matches words in any script; Latin words and ASCII numbers stay separate from neighbouring scripts |
+| `88fcd52ec5d06f1145aa2c7701c31ee9fb9f0f55` | Google sends `videoMetadata` for inline and uploaded files only when their media type is video or `application/octet-stream` |
+| `d4930a2f6df9dafe919b6f20d5fa8e805c454b73` | Bedrock Converse drops sampling settings and caches for 30 minutes on GPT-6.2 Sol and Astra |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

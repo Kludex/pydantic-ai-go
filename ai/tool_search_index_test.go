@@ -99,3 +99,38 @@ func TestKeywordIndexConcurrentRanking(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestKeywordSearchMatchesWordsInAnyScript(t *testing.T) {
+	for _, test := range []struct{ query, want string }{
+		{query: "прогноз", want: "weather"},
+		{query: "Météo", want: "weather"},
+		{query: "GitHub", want: "github"},
+		{query: "接口", want: "github"},
+		{query: "2024", want: "sales"},
+	} {
+		t.Run(test.query, func(t *testing.T) {
+			model := fakes.NewFunctionModel(func(_ context.Context, messages []ai.ModelMessage, _ ai.ModelRequestParams) (*ai.ModelResponse, error) {
+				if len(completedSearches(messages)) == 0 {
+					args, _ := json.Marshal(map[string]any{"queries": []string{test.query}})
+					return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.ToolCallPart{ToolName: ai.ToolSearchName, Args: args}}}, nil
+				}
+				return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "done"}}}, nil
+			})
+			catalog := changingSearchCorpus{corpora: [][]ai.ToolDefinition{{
+				{Name: "weather", Description: "прогноз météo"},
+				{Name: "github", Description: "调用GitHub接口"},
+				{Name: "sales", Description: "销售报告2024"},
+			}}}
+			agent := ai.NewAgent[struct{}, string](model)
+			agent.AddToolset(ai.WithToolSearch[struct{}](catalog, ai.ToolSearchConfig[struct{}]{Strategy: ai.ToolSearchStrategyKeywords}))
+			result, err := agent.Run(t.Context(), "search", struct{}{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			results := completedSearches(result.Messages())
+			if len(results) != 1 || len(results[0].DiscoveredTools) != 1 || results[0].DiscoveredTools[0].Name != test.want {
+				t.Fatalf("results=%+v", results)
+			}
+		})
+	}
+}

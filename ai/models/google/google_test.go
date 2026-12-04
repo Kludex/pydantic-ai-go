@@ -1955,15 +1955,24 @@ func TestMultimodalUserPrompt(t *testing.T) {
 			ProviderName: "google", MediaType: "application/pdf",
 			VendorMetadata: map[string]any{"media_resolution": "MEDIA_RESOLUTION_LOW"},
 		},
+		ai.BinaryContent{Data: []byte("hi"), MediaType: "video/mp4", VendorMetadata: map[string]any{"start_offset": "1s"}},
+		ai.UploadedFile{
+			FileID:       "https://generativelanguage.googleapis.com/v1beta/files/clip",
+			ProviderName: "google", MediaType: "application/octet-stream",
+			VendorMetadata: map[string]any{"end_offset": "2s"},
+		},
 	}}}}}
 	if _, err := model.Request(t.Context(), msgs, ai.ModelRequestParams{AllowText: true}); err != nil {
 		t.Fatal(err)
 	}
 	parts := gotBody["contents"].([]any)[0].(map[string]any)["parts"].([]any)
 	inline := parts[1].(map[string]any)["inlineData"].(map[string]any)
-	if inline["mimeType"] != "image/png" || inline["data"] != "aGk=" ||
-		parts[1].(map[string]any)["videoMetadata"].(map[string]any)["startOffset"] != "1s" {
-		t.Fatalf("unexpected inline data %v", inline)
+	if inline["mimeType"] != "image/png" || inline["data"] != "aGk=" || parts[1].(map[string]any)["videoMetadata"] != nil {
+		t.Fatalf("unexpected inline data %v", parts[1])
+	}
+	if parts[4].(map[string]any)["videoMetadata"].(map[string]any)["startOffset"] != "1s" ||
+		parts[5].(map[string]any)["videoMetadata"].(map[string]any)["endOffset"] != "2s" {
+		t.Fatalf("video metadata lost: %v %v", parts[4], parts[5])
 	}
 	file := parts[2].(map[string]any)["fileData"].(map[string]any)
 	if file["fileUri"] != "https://generativelanguage.googleapis.com/v1beta/files/cat.png" {

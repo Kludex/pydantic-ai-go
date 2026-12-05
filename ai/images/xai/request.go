@@ -7,6 +7,7 @@ import (
 
 	"github.com/Kludex/pydantic-ai-go/ai/images"
 	"github.com/Kludex/pydantic-ai-go/ai/images/xai/internal/xaiapi"
+	"github.com/Kludex/pydantic-ai-go/ai/internal/download"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -23,6 +24,7 @@ type inputReferences struct {
 func (model *Model) Generate(
 	ctx context.Context, prompt string, inputs []images.Input, settings images.Settings,
 ) (*images.Result, error) {
+	ctx = download.WithRequestBudget(ctx)
 	settings = images.MergeSettings(model.settings, settings)
 	prompt, inputs, settings, err := images.PrepareRequest(prompt, inputs, settings)
 	if err != nil {

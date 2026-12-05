@@ -17,6 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ### Changed
 
+- Gemini 4 Neon snaps thinking levels to `LOW` through `XHIGH` on Vertex AI too, which also rejects `MINIMAL`.
+- Azure AI Foundry `gpt-oss` deployments send `tool_choice: auto` instead of `required`, `qwen` and `glm-5.3` deployments inline `$defs`, and `qwen-3-coder` deployments do both and skip strict tools.
+- Image generation and the GPT-Live tool results each share the 500 MiB file URL download total, as model requests already did.
 - Google sends `videoMetadata` for inline and uploaded files only when their media type is video or unknown.
 - OpenAI Chat returns `openai.RequestRejectedError` before sending tools to GPT-5.4 (not Pro) and GPT-5.6 with reasoning on, as it does for GPT-6.
 - A Chat stream that misses the finish reason `ChatCompatibility.RequireFinishReason` promises returns `ai.ModelTransportError` instead of `openai.APIError`. Both remain fallback-eligible.

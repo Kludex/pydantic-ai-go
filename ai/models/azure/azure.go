@@ -49,6 +49,12 @@ func NewModel(deployment string, config Config, opts ...openai.Option) (*openai.
 		strings.HasPrefix(lower, "magistral") {
 		opts = append([]openai.Option{openai.WithToolCallIDLength(9)}, opts...)
 	}
+	if compatibility, ok := foundryFamilyCompatibility(lower); ok {
+		opts = append([]openai.Option{openai.WithChatCompatibility(compatibility)}, opts...)
+		if strings.HasPrefix(lower, "qwen-3-coder") {
+			opts = append([]openai.Option{openai.WithStrictToolSupport(false)}, opts...)
+		}
+	}
 	opts = append(
 		opts,
 		openai.WithProvider(provider),
@@ -56,6 +62,21 @@ func NewModel(deployment string, config Config, opts ...openai.Option) (*openai.
 		openai.WithChatDocumentInput(false),
 	)
 	return openai.NewModel(deployment, opts...), nil
+}
+
+// foundryFamilyCompatibility describes open-weight models Azure AI Foundry
+// serves under their bare family names.
+func foundryFamilyCompatibility(name string) (openai.ChatCompatibility, bool) {
+	switch {
+	case strings.HasPrefix(name, "gpt-oss"), strings.HasPrefix(name, "qwen-3-coder"):
+		return openai.ChatCompatibility{
+			DisableRequiredToolChoice: true,
+			InlineSchemaDefinitions:   strings.HasPrefix(name, "qwen"),
+		}, true
+	case strings.HasPrefix(name, "qwen"), strings.HasPrefix(name, "glm-5.3"):
+		return openai.ChatCompatibility{InlineSchemaDefinitions: true}, true
+	}
+	return openai.ChatCompatibility{}, false
 }
 
 // NewResponsesModel creates an OpenAI Responses model for an Azure deployment.

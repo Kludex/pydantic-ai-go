@@ -11,6 +11,7 @@ import (
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
 	"github.com/Kludex/pydantic-ai-go/ai/images"
+	"github.com/Kludex/pydantic-ai-go/ai/internal/download"
 	modelopenai "github.com/Kludex/pydantic-ai-go/ai/models/openai"
 )
 
@@ -18,6 +19,7 @@ import (
 func (model *Model) Generate(
 	ctx context.Context, prompt string, inputs []images.Input, settings images.Settings,
 ) (*images.Result, error) {
+	ctx = download.WithRequestBudget(ctx)
 	settings = images.MergeSettings(model.settings, settings)
 	prompt, inputs, settings, err := images.PrepareRequest(prompt, inputs, settings)
 	if err != nil {

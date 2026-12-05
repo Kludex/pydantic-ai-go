@@ -134,6 +134,9 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `0b52adf8a6813d1a783e9e2222771532036c12c7` | Local keyword tool search matches words in any script; Latin words and ASCII numbers stay separate from neighbouring scripts |
 | `88fcd52ec5d06f1145aa2c7701c31ee9fb9f0f55` | Google sends `videoMetadata` for inline and uploaded files only when their media type is video or `application/octet-stream` |
 | `d4930a2f6df9dafe919b6f20d5fa8e805c454b73` | Bedrock Converse drops sampling settings and caches for 30 minutes on GPT-6.2 Sol and Astra |
+| `d542e2b9e6990c060f5238858f874276ca89b286` | `gemini-4-neon` takes `LOW`, `MEDIUM`, `HIGH`, and `XHIGH` on Vertex AI as on the Gemini API |
+| `b020c2f07c2f390a76e358d9d41e99f5fcb55966` | Azure AI Foundry `gpt-oss`, `qwen`, and `glm-5.3` deployments get their family's tool-choice, schema, and strict-tool traits; Kimi's thinking flag has no Go counterpart |
+| `d759b21dfd1a6b2cf3454c680541f748037362cc` | Image generation and each GPT-Live tool result share the 500 MiB file URL download total |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

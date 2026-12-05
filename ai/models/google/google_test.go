@@ -523,7 +523,8 @@ func TestThinkingSettings(t *testing.T) {
 		"flash lite minimal": {
 			model: "gemini-2.5-flash-lite", settings: ai.ThinkingSettings{Level: ai.ThinkingLevelMinimal}, budget: 128.0,
 		},
-		"neon minimal": {model: "gemini-4-neon", settings: ai.ThinkingSettings{Level: ai.ThinkingLevelMinimal}, level: "MINIMAL"},
+		"neon minimal": {model: "gemini-4-neon", settings: ai.ThinkingSettings{Level: ai.ThinkingLevelMinimal}, level: "LOW"},
+		"neon xhigh":   {model: "gemini-4-neon", settings: ai.ThinkingSettings{Level: ai.ThinkingLevelXHigh}, level: "XHIGH"},
 	} {
 		t.Run("vertex "+name, func(t *testing.T) {
 			var body map[string]any

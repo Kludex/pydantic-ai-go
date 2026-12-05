@@ -11,6 +11,7 @@ import (
 )
 
 func liveToolContent(ctx context.Context, items []ai.UserContent) ([]any, error) {
+	ctx = download.WithRequestBudget(ctx)
 	var parts []any
 	for _, item := range items {
 		var part map[string]any

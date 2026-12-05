@@ -934,8 +934,7 @@ func googleThinkingLevel(modelName string, transport Transport, requested string
 		supported = []string{"LOW", "MEDIUM", "HIGH"}
 	case strings.HasPrefix(name, "gemini-3-pro-preview"):
 		supported = []string{"LOW", "HIGH"}
-	case strings.HasPrefix(name, "gemini-4-hydrogen"),
-		transport == TransportGeminiAPI && strings.HasPrefix(name, "gemini-4-neon"):
+	case strings.HasPrefix(name, "gemini-4-hydrogen"), strings.HasPrefix(name, "gemini-4-neon"):
 		supported = []string{"LOW", "MEDIUM", "HIGH", "XHIGH"}
 	case strings.HasPrefix(name, "gemma-4"):
 		supported = []string{"MINIMAL", "HIGH"}

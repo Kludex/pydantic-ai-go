@@ -288,3 +288,58 @@ func TestMistralToolCallIDLength(t *testing.T) {
 		}
 	}
 }
+
+func TestFoundryFamilyProfiles(t *testing.T) {
+	t.Setenv("OPENAI_API_VERSION", "")
+	schema := map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"item": map[string]any{"$ref": "#/$defs/Item"}},
+		"$defs":      map[string]any{"Item": map[string]any{"type": "object"}},
+	}
+	for _, test := range []struct {
+		deployment string
+		toolChoice string
+		inlined    bool
+		strict     bool
+	}{
+		{deployment: "gpt-oss-120b", toolChoice: "auto", strict: true},
+		{deployment: "GPT-OSS-20B", toolChoice: "auto", strict: true},
+		{deployment: "Qwen3-32B", toolChoice: "required", inlined: true, strict: true},
+		{deployment: "qwen-3-coder-480b", toolChoice: "auto", inlined: true},
+		{deployment: "GLM-5.3", toolChoice: "required", inlined: true, strict: true},
+		{deployment: "glm-4.6", toolChoice: "required", strict: true},
+		{deployment: "kimi-k2.5", toolChoice: "required", strict: true},
+		{deployment: "prod-chat", toolChoice: "required", strict: true},
+	} {
+		t.Run(test.deployment, func(t *testing.T) {
+			var body string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				body = string(raw)
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`))
+			}))
+			defer server.Close()
+			model, err := azure.NewModel(test.deployment, azure.Config{
+				Endpoint: server.URL + "/openai/v1", APIKey: "key", HTTPClient: server.Client(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			strict := true
+			if _, err := model.Request(t.Context(), nil, ai.ModelRequestParams{
+				OutputTool: &ai.ToolDefinition{Name: "final_result", Schema: schema, Strict: &strict},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(body, `"tool_choice":"`+test.toolChoice+`"`) {
+				t.Fatalf("tool choice is not %q: %s", test.toolChoice, body)
+			}
+			if strings.Contains(body, "$defs") == test.inlined {
+				t.Fatalf("inlined = %v: %s", !test.inlined, body)
+			}
+			if strings.Contains(body, `"strict":true`) != test.strict {
+				t.Fatalf("strict = %v: %s", !test.strict, body)
+			}
+		})
+	}
+}

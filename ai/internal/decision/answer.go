@@ -1,6 +1,7 @@
 package decision
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
@@ -158,4 +159,31 @@ func halfUnit(value float64) *big.Rat {
 		return tolerance
 	}
 	return half
+}
+
+// SentQuestions reads the questions from an encoded request body whose questions an extra body replaced,
+// so answers are checked against what was asked.
+func SentQuestions(body []byte) (map[string]Question, error) {
+	var sent struct {
+		Questions map[string]Question `json:"questions"`
+	}
+	if err := json.Unmarshal(body, &sent); err != nil || sent.Questions == nil {
+		return nil, fmt.Errorf("invalid extra_body.questions override")
+	}
+	for name, question := range sent.Questions {
+		valid := false
+		switch question.Type {
+		case "noul":
+			_, valid = question.Criteria.(map[string]any)
+			valid = valid || question.Criteria == nil
+		case "choice":
+			_, valid = question.Criteria.(map[string]any)
+		case "score":
+			_, valid = question.Criteria.([]any)
+		}
+		if !valid {
+			return nil, fmt.Errorf("invalid extra_body.questions override for %q", name)
+		}
+	}
+	return sent.Questions, nil
 }

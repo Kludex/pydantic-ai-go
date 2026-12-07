@@ -205,7 +205,7 @@ func assistantMessage(
 ) ([]ai.ModelMessage, error) {
 	response := ai.ModelResponse{Metadata: metadata, Timestamp: timestamp}
 	var results, messages []ai.ModelMessage
-	for _, part := range parts {
+	for _, part := range withoutSupersededApprovals(parts) {
 		switch {
 		case part.Type == string(ChunkDataEnqueuedMessages):
 			enqueued, err := convertMessages(enqueuedMessages(part.Data), nil)
@@ -348,6 +348,25 @@ func assistantMessage(
 
 func validPartState(state string) bool {
 	return state == "" || state == "streaming" || state == "done"
+}
+
+// withoutSupersededApprovals drops each approval-responded part whose call also has an output part in the
+// same message. useChat replaces a call's part in place, but a chat restored from a snapshot taken while an
+// approved call ran can hold both, and the approval is spent.
+func withoutSupersededApprovals(parts []UIMessagePart) []UIMessagePart {
+	answered := map[string]bool{}
+	for _, part := range parts {
+		if isToolPart(part) && strings.HasPrefix(part.State, "output-") {
+			answered[part.ToolCallID] = true
+		}
+	}
+	kept := make([]UIMessagePart, 0, len(parts))
+	for _, part := range parts {
+		if !isToolPart(part) || part.State != "approval-responded" || !answered[part.ToolCallID] {
+			kept = append(kept, part)
+		}
+	}
+	return kept
 }
 
 func isToolPart(part UIMessagePart) bool {

@@ -27,6 +27,7 @@ import (
 	"github.com/Kludex/pydantic-ai-go/ai/models/openaicodex"
 	"github.com/Kludex/pydantic-ai-go/ai/models/openaidecisions"
 	"github.com/Kludex/pydantic-ai-go/ai/models/openrouter"
+	"github.com/Kludex/pydantic-ai-go/ai/models/openrouterdecisions"
 	"github.com/Kludex/pydantic-ai-go/ai/models/snowflake"
 	"github.com/Kludex/pydantic-ai-go/ai/models/systemone"
 	"github.com/Kludex/pydantic-ai-go/ai/models/together"
@@ -89,13 +90,16 @@ func Model(name string, options ...Option) (ai.Model, error) {
 		"mistral":     func(name string) (ai.Model, error) { return mistral.NewModel(name), nil },
 		"ollama":      func(name string) (ai.Model, error) { return ollama.NewModel(name), nil },
 		"openrouter":  func(name string) (ai.Model, error) { return openrouter.NewModel(name), nil },
-		"snowflake":   func(name string) (ai.Model, error) { return snowflake.NewModel(name), nil },
-		"system-one":  func(name string) (ai.Model, error) { return systemone.NewModel(name) },
-		"together":    func(name string) (ai.Model, error) { return together.NewModel(name), nil },
-		"typesafe":    func(name string) (ai.Model, error) { return typesafe.NewModel(name), nil },
-		"vllm":        func(name string) (ai.Model, error) { return vllm.NewModel(name) },
-		"xai":         func(name string) (ai.Model, error) { return xai.NewModel(name), nil },
-		"zai":         func(name string) (ai.Model, error) { return zai.NewModel(name), nil },
+		"openrouter-decisions": func(name string) (ai.Model, error) {
+			return openrouterdecisions.NewModel(name), nil
+		},
+		"snowflake":  func(name string) (ai.Model, error) { return snowflake.NewModel(name), nil },
+		"system-one": func(name string) (ai.Model, error) { return systemone.NewModel(name) },
+		"together":   func(name string) (ai.Model, error) { return together.NewModel(name), nil },
+		"typesafe":   func(name string) (ai.Model, error) { return typesafe.NewModel(name), nil },
+		"vllm":       func(name string) (ai.Model, error) { return vllm.NewModel(name) },
+		"xai":        func(name string) (ai.Model, error) { return xai.NewModel(name), nil },
+		"zai":        func(name string) (ai.Model, error) { return zai.NewModel(name), nil },
 	}}
 	for _, option := range options {
 		option(&configuration)

@@ -659,6 +659,66 @@ func TestApprovalRequestAndResume(t *testing.T) {
 	}
 }
 
+func TestApprovalBesideItsOutputIsNotPending(t *testing.T) {
+	approved := true
+	for _, output := range []vercel.UIMessagePart{
+		{State: "output-available", Output: json.RawMessage(`"Deleted a.txt"`)},
+		{State: "output-error", ErrorText: "Disk is read-only"},
+		{State: "output-denied", Approval: &vercel.ToolApproval{ID: "approval-del-1", Reason: "Keep it"}},
+	} {
+		t.Run(output.State, func(t *testing.T) {
+			var deleted []string
+			var seen []ai.ModelMessage
+			agent := ai.NewAgent[struct{}, string](fakes.NewFunctionModel(func(
+				_ context.Context, messages []ai.ModelMessage, _ ai.ModelRequestParams,
+			) (*ai.ModelResponse, error) {
+				seen = messages
+				return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "ok"}}}, nil
+			}))
+			agent.AddRawTool(ai.ToolDefinition{Name: "delete_file", Schema: map[string]any{"type": "object"}},
+				func(_ context.Context, args json.RawMessage) (any, error) {
+					deleted = append(deleted, string(args))
+					return "Deleted", nil
+				}, ai.WithApprovalRequired())
+			answered := vercel.UIMessagePart{
+				Type: "dynamic-tool", ToolName: "delete_file", ToolCallID: "del-1", State: "approval-responded",
+				Input: []byte(`{"path":"a.txt"}`), Approval: &vercel.ToolApproval{ID: "approval-del-1", Approved: &approved},
+			}
+			output.Type, output.ToolName, output.ToolCallID = "dynamic-tool", "delete_file", "del-1"
+			output.Input = []byte(`{"path":"a.txt"}`)
+			pending := vercel.UIMessagePart{
+				Type: "tool-delete_file", ToolCallID: "del-2", State: "approval-responded",
+				Input: []byte(`{"path":"b.txt"}`), Approval: &vercel.ToolApproval{ID: "approval-del-2", Approved: &approved},
+			}
+			request := requestWith(
+				vercel.UIMessage{ID: "u1", Role: "user", Parts: []vercel.UIMessagePart{{Type: "text", Text: "delete a.txt"}}},
+				vercel.UIMessage{ID: "a1", Role: "assistant", Parts: []vercel.UIMessagePart{answered, output, {Type: "text", Text: "ok"}}},
+				vercel.UIMessage{ID: "u2", Role: "user", Parts: []vercel.UIMessagePart{{Type: "text", Text: "delete b.txt"}}},
+				vercel.UIMessage{ID: "a2", Role: "assistant", Parts: []vercel.UIMessagePart{pending}},
+			)
+			adapter := vercel.NewAdapter(agent, vercel.Config{SDKVersion: 6})
+			for _, err := range adapter.RunStream(t.Context(), request, struct{}{}) {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			calls := map[string]int{}
+			for _, message := range seen {
+				if response, ok := message.(ai.ModelResponse); ok {
+					for _, part := range response.Parts {
+						if call, ok := part.(ai.ToolCallPart); ok {
+							calls[call.ToolCallID]++
+						}
+					}
+				}
+			}
+			if !reflect.DeepEqual(deleted, []string{`{"path":"b.txt"}`}) || calls["del-1"] != 1 || calls["del-2"] != 1 {
+				t.Fatalf("deleted=%v calls=%v", deleted, calls)
+			}
+		})
+	}
+}
+
 func TestExternalToolRequestAndResume(t *testing.T) {
 	for _, test := range []struct {
 		name      string

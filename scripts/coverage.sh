@@ -42,6 +42,7 @@ packages=(
     ./ai/models/openaicodex
     ./ai/models/openaidecisions
     ./ai/models/openrouter
+    ./ai/models/openrouterdecisions
     ./ai/models/anthropic
     ./ai/models/azure
     ./ai/models/bedrock
@@ -85,6 +86,7 @@ for pkg in "${packages[@]}"; do
     profile=$(mktemp)
     if [ "$pkg" = "./ai/internal/decision" ]; then
         go test ./ai/models/typesafe ./ai/models/systemone ./ai/models/openaidecisions ./ai/models/googledecisions \
+            ./ai/models/openrouterdecisions \
             -coverpkg="$pkg" -coverprofile="$profile" > /dev/null
     elif [ "$pkg" = "./ai/internal/promptcache" ]; then
         go test ./ai/models/anthropic ./ai/models/bedrock ./ai/models/openai ./ai/models/openrouter \

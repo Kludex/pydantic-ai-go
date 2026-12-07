@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ### Added
 
+- `ai/models/openrouterdecisions` and the `openrouter-decisions:` inference prefix run OpenRouter's decision models, such as `liquid/d1.2`, and report OpenRouter's cost.
+- The Vercel AI adapter ignores an `approval-responded` part whose message also holds that call's output, as a chat restored from a snapshot can send.
 - Groq sends mid-conversation system prompts to `openai/gpt-oss-*` models as `<system>` user text, which keeps the cached prefix intact.
 - `mistral-large-latest` maps `Thinking` to `reasoning_effort` like Mistral Large 4, which it now points at.
 - Bedrock Converse inlines `$defs` in DeepSeek V3.2 tool and output schemas, which it otherwise answers with JSON-string arguments.

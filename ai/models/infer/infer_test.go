@@ -58,6 +58,7 @@ func TestModels(t *testing.T) {
 		{"mistral:mistral-large-latest", "mistral"},
 		{"ollama:qwen3", "ollama"},
 		{"openrouter:anthropic/claude-sonnet-4.6", "openrouter"},
+		{"openrouter-decisions:liquid/d1.2", "openrouter-decisions"},
 		{"snowflake:claude-sonnet-4-6", "snowflake"},
 		{"system-one:clm-latest", "system-one"},
 		{"together:Qwen/Qwen3-32B", "together"},

@@ -137,6 +137,8 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `d542e2b9e6990c060f5238858f874276ca89b286` | `gemini-4-neon` takes `LOW`, `MEDIUM`, `HIGH`, and `XHIGH` on Vertex AI as on the Gemini API |
 | `b020c2f07c2f390a76e358d9d41e99f5fcb55966` | Azure AI Foundry `gpt-oss`, `qwen`, and `glm-5.3` deployments get their family's tool-choice, schema, and strict-tool traits; Kimi's thinking flag has no Go counterpart |
 | `d759b21dfd1a6b2cf3454c680541f748037362cc` | Image generation and each GPT-Live tool result share the 500 MiB file URL download total |
+| `d0b3744f22c91c47f545caf4dde8e96e3851365f` | `ai/models/openrouterdecisions` and the `openrouter-decisions:` prefix run OpenRouter decision models on `/systemone`, with refusals as `ContentFilterError`, OpenRouter-reported (and BYOK upstream) cost in `Usage.CostUSD`, and no image input yet |
+| `52fa940b737a309a9451ef641f53b9456bcf7f3a` | The Vercel AI adapter skips an `approval-responded` part whose own message also holds that call's output part |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

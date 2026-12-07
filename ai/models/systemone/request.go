@@ -32,27 +32,8 @@ func (model *Model) call(
 		return decision.Response{}, fmt.Errorf("systemone: encode request: %w", err)
 	}
 	if _, overridden := settings.ExtraBody["questions"]; overridden {
-		var sent struct {
-			Questions map[string]decision.Question `json:"questions"`
-		}
-		if err := json.Unmarshal(data, &sent); err != nil || sent.Questions == nil {
-			return decision.Response{}, fmt.Errorf("systemone: invalid extra_body.questions override")
-		}
-		questions = sent.Questions
-		for name, question := range questions {
-			valid := false
-			switch question.Type {
-			case "noul":
-				_, valid = question.Criteria.(map[string]any)
-				valid = valid || question.Criteria == nil
-			case "choice":
-				_, valid = question.Criteria.(map[string]any)
-			case "score":
-				_, valid = question.Criteria.([]any)
-			}
-			if !valid {
-				return decision.Response{}, fmt.Errorf("systemone: invalid extra_body.questions override for %q", name)
-			}
+		if questions, err = decision.SentQuestions(data); err != nil {
+			return decision.Response{}, fmt.Errorf("systemone: %w", err)
 		}
 	}
 	endpoint := model.ProviderURL()

@@ -30,7 +30,7 @@ func prepareRunInput(
 			for _, callID := range callIDs {
 				externalIDs[callID] = struct{}{}
 			}
-			for _, part := range message.Parts {
+			for _, part := range withoutSupersededApprovals(message.Parts) {
 				if !isToolPart(part) {
 					continue
 				}

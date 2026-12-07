@@ -582,6 +582,41 @@ Pass images as `BinaryContent` or `ImageURL`. URLs are downloaded safely before 
 
 `ExtraHeaders` and `ExtraBody` are forwarded; `ExtraBody` cannot set `questions`, which the model keys itself. Other generic settings, such as `Temperature`, are ignored. Use `googledecisions.Settings` for boolean and route thresholds. `UnfillableRoute`, `UnsureRoute`, and `APIError` let `NewFallbackModel` hand a step to a language model.
 
+## OpenRouter Decisions
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+
+    ai "github.com/Kludex/pydantic-ai-go/ai"
+    "github.com/Kludex/pydantic-ai-go/ai/models/openrouterdecisions"
+)
+
+type Handling struct {
+    Irreversible bool `json:"irreversible" jsonschema_description:"Would running this destroy data or leak secrets?"`
+    Area string `json:"area" jsonschema:"enum=filesystem,enum=network,enum=database,description=What does the command act on?"`
+}
+
+func main() {
+    model := openrouterdecisions.NewModel("liquid/d1.2")
+    agent := ai.NewAgent[struct{}, Handling](model, ai.WithInstructions("Decide how to handle a shell command."))
+    result, err := agent.Run(context.Background(), "rm -rf /var/lib/postgresql/data", struct{}{})
+    if err != nil {
+        panic(err)
+    }
+    fmt.Println(result.Output.Irreversible, result.Output.Area)
+}
+```
+
+Set `OPENROUTER_API_KEY`. `OPENROUTER_APP_URL` and `OPENROUTER_APP_TITLE` set the attribution headers, as for `openrouter.NewModel`. You can also use the `openrouter-decisions:` inference prefix. The adapter calls OpenRouter's `/systemone` endpoint, which takes the same questions as [System One](system-one.md). `openrouterdecisions.WithProvider` reuses an `openrouter.NewProviderConfig()`; responses always report the provider name `openrouter-decisions`.
+
+The cost OpenRouter reports becomes `Usage.CostUSD`. With a BYOK key it adds the upstream inference cost, because OpenRouter's own `cost` is then only its fee. A refused question returns `ContentFilterError`. Image input is not supported yet.
+
+`ExtraHeaders` and `ExtraBody` are forwarded, and `ExtraBody["questions"]` replaces the questions answers are checked against. `Temperature` is not sent. Use `openrouterdecisions.Settings` for boolean and route thresholds. `UnfillableRoute`, `UnsureRoute`, and `APIError` let `NewFallbackModel` hand a step to a language model.
+
 ## System One decision models
 
 See [System One decision models](system-one.md) for a complete example, endpoint configuration, thresholds, model limits, and errors. You use `systemone.NewModel` or the `system-one:` inference prefix for any server exposing `POST /v1/systemone`, including local decision models served by Ollama.

@@ -388,6 +388,9 @@ const (
 	ToolReturnOutcomeDenied ToolReturnOutcome = "denied"
 	// ToolReturnOutcomeInterrupted marks a synthesized result for an interrupted call.
 	ToolReturnOutcomeInterrupted ToolReturnOutcome = "interrupted"
+	// ToolReturnOutcomeSkipped marks a call the run did not execute because a
+	// final result was already processed. Its content tells the model so.
+	ToolReturnOutcomeSkipped ToolReturnOutcome = "skipped"
 )
 
 // SynthesizedToolReturnMetadataKey marks tool returns created while repairing

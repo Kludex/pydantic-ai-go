@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -177,5 +178,66 @@ func TestRichToolContentIdentifiers(t *testing.T) {
 		messages[1].(map[string]any)["role"] != "tool" || messages[2].(map[string]any)["role"] != "assistant" ||
 		messages[3].(map[string]any)["role"] != "user" {
 		t.Fatalf("unexpected rich tool messages: %#v", messages)
+	}
+}
+
+func TestUserMessageAfterToolMessage(t *testing.T) {
+	adjacent := []string{"user", "assistant", "tool", "tool", "user"}
+	separated := []string{"user", "assistant", "tool", "tool", "assistant", "user"}
+	tests := []struct {
+		name    string
+		baseURL string
+		options []mistral.Option
+		roles   []string
+	}{
+		{name: "mistral-api", baseURL: "https://api.mistral.ai/v1", roles: adjacent},
+		{name: "custom-base-url", baseURL: "https://mistral.example.com/v1", roles: separated},
+		{
+			name: "mistral-api-off", baseURL: "https://api.mistral.ai/v1", roles: separated,
+			options: []mistral.Option{mistral.WithUserMessageAfterToolMessage(false)},
+		},
+		{
+			name: "custom-base-url-on", baseURL: "https://mistral.example.com/v1", roles: adjacent,
+			options: []mistral.Option{mistral.WithUserMessageAfterToolMessage(true)},
+		},
+	}
+	history := []ai.ModelMessage{
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "Weather in Paris and London?"}}},
+		ai.ModelResponse{Parts: []ai.ResponsePart{
+			ai.ToolCallPart{ToolName: "get_weather", Args: json.RawMessage(`{"city":"Paris"}`), ToolCallID: "aB3dE5gH9"},
+			ai.ToolCallPart{ToolName: "get_weather", Args: json.RawMessage(`{"city":"London"}`), ToolCallID: "kL7mN2pQ4"},
+		}},
+		ai.ModelRequest{Parts: []ai.RequestPart{
+			ai.ToolReturnPart{ToolName: "get_weather", Content: "Sunny, 21C", ToolCallID: "aB3dE5gH9"},
+			ai.ToolReturnPart{ToolName: "get_weather", Content: "Rainy, 12C", ToolCallID: "kL7mN2pQ4"},
+			ai.UserPromptPart{Content: "Should I bring a jacket?"},
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var payload map[string]any
+			server := responseServer(t, `{"choices":[{"message":{"content":"Yes."},"finish_reason":"stop"}]}`, &payload)
+			defer server.Close()
+			client := server.Client()
+			transport := client.Transport
+			client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				request.URL.Scheme, request.URL.Host = "http", server.Listener.Addr().String()
+				return transport.RoundTrip(request)
+			})
+			options := append([]mistral.Option{
+				mistral.WithBaseURL(test.baseURL), mistral.WithHTTPClient(client),
+			}, test.options...)
+			model := mistral.NewModel("mistral-small-latest", options...)
+			if _, err := model.Request(t.Context(), history, ai.ModelRequestParams{AllowText: true}); err != nil {
+				t.Fatal(err)
+			}
+			var roles []string
+			for _, message := range payload["messages"].([]any) {
+				roles = append(roles, message.(map[string]any)["role"].(string))
+			}
+			if !slices.Equal(roles, test.roles) {
+				t.Fatalf("unexpected roles: %v", roles)
+			}
+		})
 	}
 }

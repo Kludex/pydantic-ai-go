@@ -296,7 +296,7 @@ func main() {
 }
 ```
 
-Gemini Live uses the official `google.golang.org/genai` SDK. Pass `google.WithClient` to reuse a configured SDK client. Use `google.WithVertex` for Vertex AI. `gemini-3.8-live` defaults tool declarations to asynchronous, so the adapter declares blocking tools explicitly. `gemini-3.8-live-extended-thinking` always uses asynchronous tools and defaults to low reasoning when you do not set an effort. Gemini supports image frames and Google Search, but it does not support manual turn control or text-only output on current speech models.
+Gemini Live uses the official `google.golang.org/genai` SDK. Pass `google.WithClient` to reuse a configured SDK client. Use `google.WithVertex` for Vertex AI. `gemini-3.8-live` defaults tool declarations to asynchronous, so the adapter declares blocking tools explicitly. `gemini-3.8-live-extended-thinking` always uses asynchronous tools and defaults to low reasoning when you do not set an effort. `gemini-4-live` takes the same tool declarations as `gemini-3.8-live` and always sends the `MINIMAL` thinking level: it rejects thinking budgets, and higher levels switch it into background reasoning that rejects blocking tools. Gemini supports image frames and Google Search, but it does not support manual turn control or text-only output on current speech models.
 
 !!! note "Native Gemini function history needs SDK support"
     Seeded tool calls and results use readable text, including on `gemini-3.8-live`. The pinned `google.golang.org/genai` SDK does not expose `HistoryConfig` on `LiveConnectConfig`. Native function history needs that field to avoid triggering a reply during seeding. The adapter keeps the text fallback until the SDK supports it.

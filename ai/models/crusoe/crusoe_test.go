@@ -87,3 +87,40 @@ func TestProviderConfiguration(t *testing.T) {
 		t.Fatalf("unexpected provider: %#v", provider)
 	}
 }
+
+func TestQwenGetsOneLeadingSystemMessage(t *testing.T) {
+	var messages []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		var body struct {
+			Messages []map[string]any `json:"messages"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		messages = body.Messages
+		_, _ = io.WriteString(response, `{"model":"model","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)
+	}))
+	defer server.Close()
+	history := []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{
+		ai.SystemPromptPart{Content: "Reply in English."}, ai.UserPromptPart{Content: "Hi"},
+	}}}
+	params := ai.ModelRequestParams{Instructions: "You are a travel assistant. Answer briefly.", AllowText: true}
+	for name, want := range map[string]int{"Qwen/Qwen3.8-27B": 1, "openai/gpt-oss-120b": 2} {
+		model := crusoe.NewModel(name, crusoe.WithBaseURL(server.URL), crusoe.WithHTTPClient(server.Client()))
+		if _, err := model.Request(t.Context(), history, params); err != nil {
+			t.Fatal(err)
+		}
+		systems := 0
+		for _, message := range messages {
+			if message["role"] == "system" {
+				systems++
+			}
+		}
+		if systems != want || messages[len(messages)-1]["role"] != "user" {
+			t.Fatalf("%s: unexpected messages: %#v", name, messages)
+		}
+		if want == 1 && messages[0]["content"] != "You are a travel assistant. Answer briefly.\n\nReply in English." {
+			t.Fatalf("unexpected merged system message: %#v", messages[0])
+		}
+	}
+}

@@ -109,6 +109,7 @@ func TestGemini38LiveProfilesAndConfiguration(t *testing.T) {
 		behavior      genai.Behavior
 		thinkingLevel genai.ThinkingLevel
 		scheduling    genai.FunctionResponseScheduling
+		requested     ai.ThinkingLevel
 	}{
 		{name: "gemini-3.8-live", behavior: genai.BehaviorBlocking},
 		{name: "publishers/google/models/gemini-3.8-live-2026-10-01", behavior: genai.BehaviorBlocking},
@@ -116,13 +117,24 @@ func TestGemini38LiveProfilesAndConfiguration(t *testing.T) {
 			name: "models/gemini-3.8-live-extended-thinking", thinking: true,
 			behavior: genai.BehaviorNonBlocking, thinkingLevel: genai.ThinkingLevelLow,
 		},
+		{name: "gemini-4-live", behavior: genai.BehaviorBlocking, thinkingLevel: genai.ThinkingLevelMinimal},
+		{
+			name: "gemini-4-live-preview-12-2026", behavior: genai.BehaviorBlocking,
+			thinkingLevel: genai.ThinkingLevelMinimal, requested: ai.ThinkingLevelHigh,
+		},
+		{
+			name: "models/gemini-4-live", behavior: genai.BehaviorBlocking,
+			thinkingLevel: genai.ThinkingLevelMinimal, requested: ai.ThinkingLevelDisabled,
+		},
+		{name: "gemini-4-live-translate", thinking: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			live := newFakeSession()
 			connector := &fakeConnector{session: live}
 			model := googlert.NewModel(test.name, googlert.WithConnector(connector))
 			connection, err := model.Connect(t.Context(), realtime.ConnectParams{
-				Request: ai.ModelRequestParams{Tools: []ai.ToolDefinition{{Name: "lookup", Schema: map[string]any{"type": "object"}}}},
+				Request:  ai.ModelRequestParams{Tools: []ai.ToolDefinition{{Name: "lookup", Schema: map[string]any{"type": "object"}}}},
+				Settings: realtime.Settings{Thinking: test.requested},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -132,7 +144,8 @@ func TestGemini38LiveProfilesAndConfiguration(t *testing.T) {
 				t.Fatalf("unexpected profile or tool behavior: %+v %+v", model.Profile(), declaration)
 			}
 			if test.thinkingLevel != "" && (connector.config.ThinkingConfig == nil ||
-				connector.config.ThinkingConfig.ThinkingLevel != test.thinkingLevel) {
+				connector.config.ThinkingConfig.ThinkingLevel != test.thinkingLevel ||
+				connector.config.ThinkingConfig.ThinkingBudget != nil) {
 				t.Fatalf("unexpected thinking config: %+v", connector.config.ThinkingConfig)
 			}
 			if err := connection.Send(t.Context(), realtime.ToolResult{ToolCallID: "call", Output: "done"}); err != nil {

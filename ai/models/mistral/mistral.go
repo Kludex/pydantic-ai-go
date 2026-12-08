@@ -22,6 +22,7 @@ type Model struct {
 	headers         http.Header
 	prepareRequest  RequestPreparationFunc
 	defaultSettings ai.ModelSettings
+	userAfterTool   *bool
 }
 
 // Request implements ai.Model.

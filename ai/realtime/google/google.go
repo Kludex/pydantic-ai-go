@@ -155,10 +155,11 @@ func NewModel(name string, options ...Option) *Model {
 	extendedThinking := strings.HasPrefix(normalizedName, "gemini-3.8-live-extended-thinking")
 	gemini38 := strings.HasPrefix(normalizedName, "gemini-3.8-live")
 	profile.SupportsSeedingAudio = (strings.HasPrefix(normalizedName, "gemini-3.1-flash-live") || gemini38) && !extendedThinking
+	fixedThinking := gemini38 || isGemini4Live(normalizedName)
 	textOutputCapable := strings.HasPrefix(normalizedName, "gemini-live-2.5-flash")
 	profile.SupportsThinking = extendedThinking || strings.Contains(normalizedName, "native-audio") ||
-		!strings.HasPrefix(normalizedName, "gemini-live-2.5") && !gemini38
-	profile.SupportsAsyncToolCalls = strings.Contains(normalizedName, "native-audio") || gemini38
+		!strings.HasPrefix(normalizedName, "gemini-live-2.5") && !fixedThinking
+	profile.SupportsAsyncToolCalls = strings.Contains(normalizedName, "native-audio") || fixedThinking
 	if extendedThinking {
 		profile.AsyncToolCallMode = realtime.AsyncToolCallsAlways
 	} else if profile.SupportsAsyncToolCalls {
@@ -253,7 +254,7 @@ func (model *Model) Connect(ctx context.Context, params realtime.ConnectParams) 
 		handshakeTimeout:   timeout, calls: map[string]*genai.FunctionCall{},
 		closesToolTurn: model.vertex && strings.HasPrefix(normalizedModelName(model.name), "gemini-live-2.5-flash"),
 		missingVideo: strings.HasPrefix(normalizedModelName(model.name), "gemini-2.5-flash-native-audio") ||
-			strings.HasPrefix(normalizedModelName(model.name), "gemini-3.") ||
+			strings.HasPrefix(normalizedModelName(model.name), "gemini-3.") || isGemini4Live(normalizedModelName(model.name)) ||
 			strings.HasPrefix(normalizedModelName(model.name), "gemini-live-2.5-flash"),
 	}
 	if len(turns) > 0 {
@@ -350,9 +351,14 @@ func (model *Model) liveConfig(
 			AutomaticActivityDetection: googleVAD(*common.TurnDetection),
 		}
 	}
-	if model.requiresThinking() {
+	switch {
+	case isGemini4Live(normalizedModelName(model.name)):
+		// It rejects every thinking budget, and LOW and above switch it into background
+		// reasoning, which rejects blocking declarations and response scheduling.
+		config.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: genai.ThinkingLevelMinimal}
+	case model.requiresThinking():
 		config.ThinkingConfig = requiredThinkingConfig(common.Thinking)
-	} else if common.Thinking != "" {
+	case common.Thinking != "":
 		config.ThinkingConfig = thinkingConfig(common.Thinking)
 	}
 	if len(request.Tools) > 0 {
@@ -424,13 +430,20 @@ func (model *Model) requiresThinking() bool {
 
 func (model *Model) rejectsAffectiveDialog() bool {
 	name := normalizedModelName(model.name)
-	return strings.HasPrefix(name, "gemini-3.1-flash-live") || strings.HasPrefix(name, "gemini-3.8-live")
+	return strings.HasPrefix(name, "gemini-3.1-flash-live") || strings.HasPrefix(name, "gemini-3.8-live") ||
+		isGemini4Live(name)
+}
+
+// isGemini4Live excludes Live Translate, a separate speech-to-speech product.
+func isGemini4Live(name string) bool {
+	return strings.HasPrefix(name, "gemini-4-live") && !strings.HasPrefix(name, "gemini-4-live-translate")
 }
 
 func (model *Model) requiresAsyncToolCalls() bool { return model.requiresThinking() }
 
 func (model *Model) asyncToolCallsByDefault() bool {
-	return strings.HasPrefix(normalizedModelName(model.name), "gemini-3.8-live")
+	name := normalizedModelName(model.name)
+	return strings.HasPrefix(name, "gemini-3.8-live") || isGemini4Live(name)
 }
 
 func (model *Model) resolveSettings(common realtime.Settings) Settings {
@@ -596,8 +609,9 @@ func (connection *Connection) Send(ctx context.Context, input realtime.Input) er
 			case ai.TextContent:
 				output += "\n\n" + content.Text
 			case ai.BinaryContent:
-				modern := strings.HasPrefix(normalizedModelName(connection.model), "gemini-3.1-flash-live") ||
-					strings.HasPrefix(normalizedModelName(connection.model), "gemini-3.8-live")
+				name := normalizedModelName(connection.model)
+				modern := strings.HasPrefix(name, "gemini-3.1-flash-live") || strings.HasPrefix(name, "gemini-3.8-live") ||
+					isGemini4Live(name)
 				if !modern || !slices.Contains([]string{"image/png", "image/jpeg", "image/webp", "text/plain"}, content.MediaType) {
 					return fmt.Errorf("google realtime: unsupported tool result media %q", content.MediaType)
 				}

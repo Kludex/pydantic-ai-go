@@ -742,6 +742,8 @@ Set `CRUSOE_API_KEY`. Model names include the vendor prefix.
 
 Crusoe uses the OpenAI-compatible Chat Completions wire format. Every served model supports guided JSON Schema output. The adapter normalizes the `reasoning` field used by most families and the `reasoning_content` field used by DeepSeek. Static and streamed text, reasoning, function tools, settings, and usage use the shared OpenAI-compatible lifecycle.
 
+Qwen's chat template takes a system message only at the start, so Crusoe rejects a second leading one. For `Qwen/` models the adapter joins the instructions and leading system prompts into one system message, separated by a blank line. Other OpenAI-compatible endpoints can opt in with `openai.ChatCompatibility.SingleSystemMessage`.
+
 ## Cerebras
 
 ```go
@@ -836,6 +838,8 @@ The adapter uses Mistral's native Chat Completions contract. It supports static 
 Mistral accepts direct or downloaded images, inline images, direct or downloaded PDFs, and downloaded text documents. Audio, video, uploaded-file references, and other binary media fail before transport. Models in the Mistral Small 4 and Medium 3.5 families map enabled reasoning to `high` and disabled reasoning to `none`. Mistral Large 4 cannot turn reasoning off, so it maps minimal, low, and disabled reasoning to `low`, medium to `medium`, and higher levels to `high`. Older snapshots and `mistral-large-latest` do not support reasoning, so the adapter omits `reasoning_effort` for them. Magistral reasoning is always enabled, so the adapter omits `reasoning_effort`.
 
 When exactly one tool may be called and a call is required, the adapter forces it by name with `tool_choice: {"type": "function", ...}` and keeps every declaration. Filtering `tools` would change the prompt prefix and invalidate Mistral's prompt cache. This covers `ToolChoiceAny` with one `AllowedTools` name and `ToolChoiceNone` with a required output tool. A larger allowed subset is still sent by filtering `tools`, because Mistral cannot force a subset.
+
+Mistral's own API accepts a user message right after a tool message. A self-hosted or Mistral-compatible endpoint may reject it with `Unexpected role 'user' after role 'tool'`, so on any host but `api.mistral.ai` the adapter puts an assistant `OK` message between the two. Pass `mistral.WithUserMessageAfterToolMessage` to decide either way. Leaving the separator in only costs an extra assistant message.
 
 ### Tool call IDs
 

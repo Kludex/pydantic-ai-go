@@ -372,7 +372,8 @@ func samplingBinaryContent(content ai.BinaryContent) (mcpsdk.Content, error) {
 
 func samplingToolResult(part ai.ToolReturnPart) (*mcpsdk.ToolResultContent, error) {
 	result := &mcpsdk.ToolResultContent{
-		ToolUseID: part.ToolCallID, IsError: part.Outcome != "" && part.Outcome != ai.ToolReturnOutcomeSuccess,
+		ToolUseID: part.ToolCallID, IsError: part.Outcome != "" && part.Outcome != ai.ToolReturnOutcomeSuccess &&
+			part.Outcome != ai.ToolReturnOutcomeSkipped,
 	}
 	switch value := part.Content.(type) {
 	case string:

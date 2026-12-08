@@ -2658,7 +2658,7 @@ func (r *run[Deps, Output]) loop(ctx context.Context) (*RunResult[Output], error
 			for _, call := range calls {
 				part := ToolReturnPart{
 					ToolName: call.ToolName, Content: toolSkipped, ToolCallID: call.ToolCallID,
-					ToolKind: call.ToolKind, Outcome: ToolReturnOutcomeSuccess,
+					ToolKind: call.ToolKind, Outcome: ToolReturnOutcomeSkipped,
 				}
 				parts = append(parts, part)
 				if !r.emitStreamEvent(FunctionToolResultEvent{Part: part}) {
@@ -3131,7 +3131,7 @@ func (r *run[Deps, Output]) executeCallsEarly(
 		if winner != nil {
 			outcomes[i].part = ToolReturnPart{
 				ToolName: call.ToolName, Content: outputSkipped, ToolCallID: call.ToolCallID,
-				ToolKind: call.ToolKind, Outcome: ToolReturnOutcomeSuccess,
+				ToolKind: call.ToolKind, Outcome: ToolReturnOutcomeSkipped,
 			}
 			continue
 		}
@@ -3146,7 +3146,7 @@ func (r *run[Deps, Output]) executeCallsEarly(
 			if !r.isOutputCall(call) {
 				outcomes[i].part = ToolReturnPart{
 					ToolName: call.ToolName, Content: toolSkipped, ToolCallID: call.ToolCallID,
-					ToolKind: call.ToolKind, Outcome: ToolReturnOutcomeSuccess,
+					ToolKind: call.ToolKind, Outcome: ToolReturnOutcomeSkipped,
 				}
 			}
 		}
@@ -3182,7 +3182,7 @@ func (r *run[Deps, Output]) executeCallsGraceful(
 		if r.isOutputCall(call) && winner != nil {
 			outcomes[i].part = ToolReturnPart{
 				ToolName: call.ToolName, Content: outputSkipped, ToolCallID: call.ToolCallID,
-				ToolKind: call.ToolKind, Outcome: ToolReturnOutcomeSuccess,
+				ToolKind: call.ToolKind, Outcome: ToolReturnOutcomeSkipped,
 			}
 			continue
 		}
@@ -3386,7 +3386,7 @@ func (r *run[Deps, Output]) collectCallOutcomes(
 				outcome.part = ToolReturnPart{
 					ToolName: outcome.deferred.call.ToolName, Content: toolSkipped,
 					ToolCallID: outcome.deferred.call.ToolCallID, ToolKind: outcome.deferred.call.ToolKind,
-					Outcome: ToolReturnOutcomeSuccess,
+					Outcome: ToolReturnOutcomeSkipped,
 				}
 			} else {
 				id := outcome.deferred.call.ToolCallID

@@ -120,6 +120,8 @@ func (model *Model) buildRequest(
 		}
 	}
 	request.ReasoningEffort = model.reasoningEffort(settings.Thinking)
-	request.Messages = insertToolUserBarriers(request.Messages)
+	if !model.acceptsUserAfterTool() {
+		request.Messages = insertToolUserBarriers(request.Messages)
+	}
 	return request, nil
 }

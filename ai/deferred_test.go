@@ -230,7 +230,8 @@ func TestDeferredOutputPreemptsPendingCalls(t *testing.T) {
 		t.Fatalf("unexpected output-preemption result=%+v err=%v", result, err)
 	}
 	last := result.Messages()[len(result.Messages())-1].(ai.ModelRequest)
-	if part := last.Parts[0].(ai.ToolReturnPart); part.Content != "Tool not executed - a final result was already processed." {
+	if part := last.Parts[0].(ai.ToolReturnPart); part.Content != "Tool not executed - a final result was already processed." ||
+		part.Outcome != ai.ToolReturnOutcomeSkipped {
 		t.Fatalf("unexpected deferred stub: %+v", part)
 	}
 }

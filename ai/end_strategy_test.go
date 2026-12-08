@@ -75,11 +75,13 @@ func TestGracefulEndStrategyIsDefault(t *testing.T) {
 	if len(parts) != 4 {
 		t.Fatalf("expected a result for every call, got %+v", parts)
 	}
-	if got := parts[1].(ai.ToolReturnPart).Content; got != "Final result processed." {
-		t.Fatalf("unexpected winning output status %q", got)
+	if got := parts[1].(ai.ToolReturnPart); got.Content != "Final result processed." ||
+		got.Outcome != ai.ToolReturnOutcomeSuccess {
+		t.Fatalf("unexpected winning output status %+v", got)
 	}
-	if got := parts[3].(ai.ToolReturnPart).Content; got != "Output tool not used - a final result was already processed." {
-		t.Fatalf("unexpected skipped output status %q", got)
+	if got := parts[3].(ai.ToolReturnPart); got.Content != "Output tool not used - a final result was already processed." ||
+		got.Outcome != ai.ToolReturnOutcomeSkipped {
+		t.Fatalf("unexpected skipped output status %+v", got)
 	}
 }
 
@@ -110,8 +112,9 @@ func TestEarlyEndStrategySkipsFunctionTools(t *testing.T) {
 	}
 	parts := trailingRequest(t, result, 0).Parts
 	for _, index := range []int{0, 2} {
-		if got := parts[index].(ai.ToolReturnPart).Content; got != "Tool not executed - a final result was already processed." {
-			t.Fatalf("unexpected skipped tool status %q", got)
+		if got := parts[index].(ai.ToolReturnPart); got.Content != "Tool not executed - a final result was already processed." ||
+			got.Outcome != ai.ToolReturnOutcomeSkipped {
+			t.Fatalf("unexpected skipped tool status %+v", got)
 		}
 	}
 	if got := parts[3].(ai.ToolReturnPart).Content; got != "Output tool not used - a final result was already processed." {

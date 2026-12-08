@@ -293,6 +293,20 @@ func TestPrepareTypedToolHistory(t *testing.T) {
 		appResult.Outcome != ai.ToolReturnOutcomeFailed {
 		t.Fatalf("application tool kind was not kept: %#v %#v", appCall, appResult)
 	}
+	_, history, _, err = agui.PrepareInput(agui.RunAgentInput{Messages: []agui.Message{
+		{ID: "assistant", Role: "assistant", ToolCalls: []agui.ToolCall{{
+			ID: "skipped", Function: agui.ToolCallFunction{Name: "lookup", Arguments: `{}`},
+		}}},
+		{ID: "result", Role: "tool", ToolCallID: "skipped", Content: "Tool not executed.",
+			EncryptedValue: `{"pydantic_ai":{"outcome":"skipped"}}`},
+		{ID: "user", Role: "user", Content: "continue"},
+	}}, ai.MessageSanitizationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skipped := history[1].(ai.ModelRequest).Parts[0].(ai.ToolReturnPart); skipped.Outcome != ai.ToolReturnOutcomeSkipped {
+		t.Fatalf("skipped outcome was not kept: %#v", skipped)
+	}
 	_, _, _, err = agui.PrepareInput(agui.RunAgentInput{Messages: []agui.Message{
 		{ID: "orphan", Role: "tool", Name: "fallback", ToolCallID: "orphan", Content: "result"},
 		{ID: "user", Role: "user", Content: "continue"},

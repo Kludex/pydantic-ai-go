@@ -191,7 +191,8 @@ func splitTaggedThinkingEvents(
 					}
 				}
 			}
-			if _, ok := event.(ai.ToolCallStartEvent); ok {
+			switch event.(type) {
+			case ai.ToolCallStartEvent, ai.NativeToolReturnEvent:
 				thinkingOpen = false
 				for _, partID := range order {
 					if !emit(partID, providers[partID], splitters[partID].separateTextAfterTool()) {

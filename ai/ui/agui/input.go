@@ -399,7 +399,8 @@ func encryptedToolMetadata(value string) (ai.ToolPartKind, ai.ToolReturnOutcome)
 	}
 	outcome := ai.ToolReturnOutcome(metadata.PydanticAI.Outcome)
 	switch outcome {
-	case ai.ToolReturnOutcomeFailed, ai.ToolReturnOutcomeDenied, ai.ToolReturnOutcomeInterrupted:
+	case ai.ToolReturnOutcomeFailed, ai.ToolReturnOutcomeDenied, ai.ToolReturnOutcomeInterrupted,
+		ai.ToolReturnOutcomeSkipped:
 		// A core kind on a failure would read as a successful discovery; an application kind stays.
 		if core {
 			kind = ""

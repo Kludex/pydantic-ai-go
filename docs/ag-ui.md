@@ -256,7 +256,7 @@ After the result of an [MCP Apps](mcp.md#render-mcp-apps) tool call, AG-UI `0.1.
 
 ## Preserve typed tools
 
-AG-UI `0.1.11` and later receives namespaced `REASONING_ENCRYPTED_VALUE` events for typed tool calls and non-successful results. Echo those encrypted values on `ToolCall.encryptedValue` and tool-message `encryptedValue` fields. The adapter accepts only known tool kinds and failed, denied, or interrupted outcomes. Invalid client claims degrade to ordinary tool history.
+AG-UI `0.1.11` and later receives namespaced `REASONING_ENCRYPTED_VALUE` events for typed tool calls and non-successful results. Echo those encrypted values on `ToolCall.encryptedValue` and tool-message `encryptedValue` fields. The adapter accepts only known tool kinds and failed, denied, interrupted, or skipped outcomes. Invalid client claims degrade to ordinary tool history.
 
 Provider-native calls use `pyd_ai_builtin|<provider>|<call-id>` protocol IDs. The adapter restores the original provider and call ID when history returns.
 

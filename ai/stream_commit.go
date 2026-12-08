@@ -199,16 +199,16 @@ func (r *run[Deps, Output]) executeCallsWithCommittedOutput(
 }
 
 func (r *run[Deps, Output]) committedCallOutcome(call ToolCallPart, winner bool) callOutcome[Output] {
-	content := outputSkipped
+	content, outcome := outputSkipped, ToolReturnOutcomeSkipped
 	if winner {
-		content = finalResultProcessed
+		content, outcome = finalResultProcessed, ToolReturnOutcomeSuccess
 	} else if !r.isOutputCall(call) {
 		content = toolSkipped
 	}
 	return callOutcome[Output]{
 		part: ToolReturnPart{
 			ToolName: call.ToolName, Content: content, ToolCallID: call.ToolCallID,
-			ToolKind: call.ToolKind, Outcome: ToolReturnOutcomeSuccess,
+			ToolKind: call.ToolKind, Outcome: outcome,
 		},
 		outputCall:   r.isOutputCall(call),
 		functionCall: !r.isOutputCall(call),

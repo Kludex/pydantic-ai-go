@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -814,5 +815,41 @@ func TestGPTOSSInlineSystemPrompts(t *testing.T) {
 				t.Fatalf("%s: unexpected messages: %#v", test.model, wire)
 			}
 		}
+	}
+}
+
+func TestStreamReleasesHeldTextBeforeAnExecutedTool(t *testing.T) {
+	call := `{"index":0,"type":"search","arguments":"{\"query\":\"x\"}"}`
+	result := `{"index":0,"type":"search","arguments":"{\"query\":\"x\"}","output":"result"}`
+	chunk := func(delta string) string { return `data: {"choices":[{"index":0,"delta":` + delta + `}]}` + "\n\n" }
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(response, chunk(`{"content":"<thi"}`)+chunk(`{"executed_tools":[`+call+`]}`)+
+			chunk(`{"content":"<thi"}`)+chunk(`{"executed_tools":[`+result+`]}`)+
+			`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`+"\n\n"+"data: [DONE]\n\n")
+	}))
+	defer server.Close()
+	model := groq.NewModel("groq/compound", groq.WithBaseURL(server.URL), groq.WithAPIKey("key"),
+		groq.WithHTTPClient(server.Client()))
+	stream, err := model.StreamRequest(t.Context(), nil, ai.ModelRequestParams{AllowText: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for event, eventErr := range stream {
+		if eventErr != nil {
+			t.Fatal(eventErr)
+		}
+		switch event := event.(type) {
+		case ai.TextDeltaEvent:
+			kinds = append(kinds, "text:"+event.Delta)
+		case ai.ToolCallStartEvent:
+			kinds = append(kinds, "call")
+		case ai.NativeToolReturnEvent:
+			kinds = append(kinds, "return")
+		}
+	}
+	if !slices.Equal(kinds, []string{"text:<thi", "call", "text:<thi", "return"}) {
+		t.Fatalf("held text was not released before the executed tool: %v", kinds)
 	}
 }

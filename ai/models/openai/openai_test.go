@@ -360,6 +360,54 @@ func TestChatInlineSchemaDefinitions(t *testing.T) {
 	}
 }
 
+func TestChatSingleSystemMessage(t *testing.T) {
+	var body struct {
+		Messages []map[string]any `json:"messages"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		_ = json.NewDecoder(request.Body).Decode(&body)
+		_, _ = response.Write([]byte(`{"choices":[{"message":{"content":"done"}}],"usage":{}}`))
+	}))
+	defer server.Close()
+	model := openai.NewModel("model", openai.WithBaseURL(server.URL), openai.WithHTTPClient(server.Client()),
+		openai.WithChatCompatibility(openai.ChatCompatibility{SingleSystemMessage: true}))
+	history := []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{
+		ai.SystemPromptPart{Content: "second"}, ai.UserPromptPart{Content: "hi"},
+	}}}
+	params := ai.ModelRequestParams{Instructions: "first", AllowText: true}
+	tests := []struct {
+		name    string
+		ctx     context.Context
+		history []ai.ModelMessage
+		roles   []string
+	}{
+		{name: "merged", ctx: t.Context(), history: history, roles: []string{"system", "user"}},
+		{name: "single", ctx: t.Context(), roles: []string{"system"}},
+		{
+			name:    "cached instructions stay separate",
+			ctx:     openai.WithChatPromptCache(t.Context(), openai.ChatPromptCache{InstructionsTTL: "5m"}),
+			history: history, roles: []string{"system", "system", "user"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := model.Request(test.ctx, test.history, params); err != nil {
+				t.Fatal(err)
+			}
+			var roles []string
+			for _, message := range body.Messages {
+				roles = append(roles, message["role"].(string))
+			}
+			if !slices.Equal(roles, test.roles) {
+				t.Fatalf("unexpected roles: %v", roles)
+			}
+			if test.name == "merged" && body.Messages[0]["content"] != "first\n\nsecond" {
+				t.Fatalf("unexpected merged content: %#v", body.Messages[0])
+			}
+		})
+	}
+}
+
 func TestExtraBodyRejectsConflictsAndInvalidValues(t *testing.T) {
 	model := openai.NewModel("gpt-5")
 	for name, body := range map[string]map[string]any{

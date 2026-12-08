@@ -139,6 +139,11 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `d759b21dfd1a6b2cf3454c680541f748037362cc` | Image generation and each GPT-Live tool result share the 500 MiB file URL download total |
 | `d0b3744f22c91c47f545caf4dde8e96e3851365f` | `ai/models/openrouterdecisions` and the `openrouter-decisions:` prefix run OpenRouter decision models on `/systemone`, with refusals as `ContentFilterError`, OpenRouter-reported (and BYOK upstream) cost in `Usage.CostUSD`, and no image input yet |
 | `52fa940b737a309a9451ef641f53b9456bcf7f3a` | The Vercel AI adapter skips an `approval-responded` part whose own message also holds that call's output part |
+| `e6c3b725afc751f8c6b8af224dd3b00cf806a2e6` | Calls skipped after a final result carry `ToolReturnOutcomeSkipped`, which AG-UI round-trips; the Go Vercel AI loader has no outcome-claim channel, so a skipped call reloads as a success there |
+| `9ddc3ecd6b47a512a723ffaaa8035b8eb52b87b8` | Mistral sends a user message right after a tool message on `api.mistral.ai` and keeps the `OK` separator on other hosts; `mistral.WithUserMessageAfterToolMessage` overrides the host default |
+| `8144088469e637301d0631b9d28a3da46c6c9ee6` | Crusoe joins leading system messages into one for `Qwen/` models through `openai.ChatCompatibility.SingleSystemMessage` |
+| `f12542698e445de594d9203316a095f46fb196e7` | `gemini-4-live` and its snapshots, but not `gemini-4-live-translate`, get the `gemini-3.8-live` tool behavior and always send `MINIMAL` thinking |
+| `391b9c06934574872342e8349c8bc386777ceee3` | OpenAI-compatible Chat streams already held back partial `<think>` tags across deltas; they now also release held text before a provider-executed tool result |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

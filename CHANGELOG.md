@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ### Added
 
+- `ai.ToolReturnOutcomeSkipped` marks the result of a call the run did not execute because a final result was already processed. The AG-UI adapter carries it across round trips, and MCP sampling does not report it as an error.
+- `openai.ChatCompatibility.SingleSystemMessage` joins leading Chat system messages into one. Crusoe sets it for Qwen models, whose chat template rejects a second leading system message.
+- `mistral.WithUserMessageAfterToolMessage` decides whether a request puts an assistant `OK` message between a tool message and a following user message.
+- `gemini-4-live` realtime sessions declare blocking tools explicitly, schedule async tool results, accept image and text tool results, and always send the `MINIMAL` thinking level.
 - `ai/models/openrouterdecisions` and the `openrouter-decisions:` inference prefix run OpenRouter's decision models, such as `liquid/d1.2`, and report OpenRouter's cost.
 - The Vercel AI adapter ignores an `approval-responded` part whose message also holds that call's output, as a chat restored from a snapshot can send.
 - Groq sends mid-conversation system prompts to `openai/gpt-oss-*` models as `<system>` user text, which keeps the cached prefix intact.
@@ -19,6 +23,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ### Changed
 
+- Output-tool and function-tool calls skipped after a final result are recorded with `ToolReturnOutcomeSkipped` instead of `ToolReturnOutcomeSuccess`.
+- Mistral no longer sends the assistant `OK` separator after tool messages on `api.mistral.ai`, which accepts a user message right after a tool message. Other hosts keep it.
+- OpenAI-compatible Chat streams release text held back as a possible `<think>` tag before a provider-executed tool result, so it keeps its place ahead of the result.
 - Gemini 4 Neon snaps thinking levels to `LOW` through `XHIGH` on Vertex AI too, which also rejects `MINIMAL`.
 - Azure AI Foundry `gpt-oss` deployments send `tool_choice: auto` instead of `required`, `qwen` and `glm-5.3` deployments inline `$defs`, and `qwen-3-coder` deployments do both and skip strict tools.
 - Image generation and the GPT-Live tool results each share the 500 MiB file URL download total, as model requests already did.

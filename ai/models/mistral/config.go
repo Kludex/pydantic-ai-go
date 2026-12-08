@@ -2,6 +2,7 @@ package mistral
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -54,6 +55,16 @@ func WithDefaultSettings(settings ai.ModelSettings) Option {
 	return func(model *Model) { model.defaultSettings = settings.Clone() }
 }
 
+// WithUserMessageAfterToolMessage sets whether the endpoint accepts a user
+// message right after a tool message. When it does not, requests put an
+// assistant "OK" message between the two, which endpoints that reject the
+// sequence with "Unexpected role 'user' after role 'tool'" need. The default
+// is true on Mistral's own API (api.mistral.ai) and false on any other host,
+// since a self-hosted or Mistral-compatible endpoint may still reject it.
+func WithUserMessageAfterToolMessage(supported bool) Option {
+	return func(model *Model) { model.userAfterTool = &supported }
+}
+
 // NewProviderConfig returns reusable Mistral endpoint and environment configuration.
 func NewProviderConfig() ProviderConfig {
 	baseURL := os.Getenv("MISTRAL_BASE_URL")
@@ -83,6 +94,14 @@ func (model *Model) Name() string { return model.name }
 
 // ProviderName returns the durable provider identity.
 func (model *Model) ProviderName() string { return model.providerName }
+
+func (model *Model) acceptsUserAfterTool() bool {
+	if model.userAfterTool != nil {
+		return *model.userAfterTool
+	}
+	parsed, err := url.Parse(model.baseURL)
+	return err == nil && parsed.Hostname() == "api.mistral.ai"
+}
 
 // ProviderURL returns the configured Mistral API URL.
 func (model *Model) ProviderURL() string { return model.baseURL }

@@ -304,7 +304,8 @@ func TestRunStreamEarlyCommittedOutputEmitsSkippedToolResult(t *testing.T) {
 		}
 	}
 	part := result.Part.(ai.ToolReturnPart)
-	if part.Content != "Tool not executed - a final result was already processed." {
+	if part.Content != "Tool not executed - a final result was already processed." ||
+		part.Outcome != ai.ToolReturnOutcomeSkipped {
 		t.Fatalf("unexpected skipped result event: %+v", part)
 	}
 }

@@ -143,6 +143,9 @@ type ChatCompatibility struct {
 	// InlineSchemaDefinitions inlines $defs in Chat tool and output schemas, for
 	// models that stringify nested arguments whose schema is a $ref.
 	InlineSchemaDefinitions bool
+	// SingleSystemMessage joins the leading Chat system messages into one, for
+	// chat templates that accept a system message only at the start.
+	SingleSystemMessage bool
 }
 
 // WithChatCompatibility configures OpenAI-compatible response and history
@@ -878,6 +881,9 @@ func (m *Model) buildPayload(
 		}
 		req.Messages[index].Content = content[1:]
 	}
+	if m.chatCompatibility.SingleSystemMessage {
+		req.Messages = mergeLeadingSystemMessages(req.Messages)
+	}
 	hasPromptCacheBreakpoint := false
 	for _, message := range req.Messages {
 		if content, ok := message.Content.([]contentPart); ok {
@@ -1575,6 +1581,22 @@ func executedToolContent(tool chatExecutedTool) (any, bool) {
 		}
 	}
 	return tool.Output, tool.Output != nil
+}
+
+func mergeLeadingSystemMessages(messages []chatMessage) []chatMessage {
+	var contents []string
+	for _, message := range messages {
+		content, ok := message.Content.(string)
+		if message.Role != "system" || !ok {
+			break
+		}
+		contents = append(contents, content)
+	}
+	if len(contents) < 2 {
+		return messages
+	}
+	merged := chatMessage{Role: "system", Content: strings.Join(contents, "\n\n")}
+	return append([]chatMessage{merged}, messages[len(contents):]...)
 }
 
 func (model *Model) chatSystemPromptRole() string {

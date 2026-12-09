@@ -101,7 +101,14 @@ func isImage1(name string) bool {
 }
 
 func isImage2(name string) bool {
-	return name == "gpt-image-2" || strings.HasPrefix(name, "gpt-image-2-")
+	for _, family := range []string{
+		"gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst",
+	} {
+		if name == family || strings.HasPrefix(name, family+"-") {
+			return true
+		}
+	}
+	return false
 }
 
 func matchesRatio(size string, ratio images.AspectRatio) bool {

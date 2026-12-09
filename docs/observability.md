@@ -282,6 +282,8 @@ Application run metadata is still exported in the `metadata` attribute because i
 
 `WithInstrumentationModelRequestParameters(false)` removes the complete request-parameter snapshot. Tool names and public JSON Schemas remain available through `gen_ai.tool.definitions`.
 
+`WithInstrumentationMessageHistory(false)` records only the current request in each model request span's `gen_ai.input.messages`, not the whole history. Long conversations then stop repeating their history on every span, which bounds span size when an exporter stalls. The run span's `pydantic_ai.all_messages` still holds the stored history.
+
 > [!WARNING]
 > Tool schemas and names can contain sensitive business information. The model-request-parameter switch does not hide `gen_ai.tool.definitions`.
 

@@ -144,6 +144,14 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `8144088469e637301d0631b9d28a3da46c6c9ee6` | Crusoe joins leading system messages into one for `Qwen/` models through `openai.ChatCompatibility.SingleSystemMessage` |
 | `f12542698e445de594d9203316a095f46fb196e7` | `gemini-4-live` and its snapshots, but not `gemini-4-live-translate`, get the `gemini-3.8-live` tool behavior and always send `MINIMAL` thinking |
 | `391b9c06934574872342e8349c8bc386777ceee3` | OpenAI-compatible Chat streams already held back partial `<think>` tags across deltas; they now also release held text before a provider-executed tool result |
+| `d8fba198ce41ddc78656d2e64a99287416eece46` | `SanitizeMessages` drops Gemini Files API, Cloud Storage, and scheme-less file URLs unless `AllowUploadedFiles` is set, and counts them in `DroppedProviderFileURLs`; a host Go's URL parser rejects, such as one with a percent-escaped dot, fails sanitization instead |
+| `ce97776014d4fbbc6a652c3dd58af893f9d39b73` | File URL and uploaded-file media types come from the upstream fixed extension table, ignoring `;` path parameters and reading `.gz`-style suffixes as encodings; Go has no `BinaryContent.from_path` or document-format lookup to change |
+| `f2eae9f9ae228664e53718d12c69f6fd4217f426` | `WithMaxToolConcurrency` gives each run its own tool-call limit and `WithToolConcurrencyGate` shares one, both counting output tools and naming an unknown tool `tool:unknown`; Go realtime sessions are not limited |
+| `46254774a6349a0c35d5fc8db356adc79a7f5856` | `WithInstrumentationMessageHistory(false)` records only the current request in `gen_ai.input.messages` |
+| `00c4fc4159b9459757e74674721331247fa9da38` | `openaicodex.StartDeviceLogin` and `WaitForDeviceAuthorization` run the Codex device-code login without following redirects |
+| `6a0ed55dd99a67d90fdf36a7ccf0f464e251974b` | `gemini-nano-banana-2.1` and `gemini-nano-banana-3` generate images with their thinking levels and geometry, and only Nano Banana 3 takes the 8K tier; Go has no tool, structured-output, or penalty profile flags to set for them |
+| `93c9ef5365d39ecc9e9a4d59e14dfb69fcd780fa` | GPT Image 2.5 and 2.6 Flare and Sunburst take GPT Image 2 geometry and are rejected as subagent models |
+| `32d8f94f160006fb92bfa68906d558feae14dc2e` | Google maps the `MALFORMED_RESPONSE`, `MISSING_THOUGHT_SIGNATURE`, `ESCALATION`, and `PUP_LIMITED_DISABLED` finish reasons; the SDK API-version pinning has no Go counterpart |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

@@ -636,7 +636,7 @@ func googleImageGenerationConfig(
 	if tool.Size != "" {
 		switch tool.Size {
 		case ai.ImageGenerationSize512, ai.ImageGenerationSize1K,
-			ai.ImageGenerationSize2K, ai.ImageGenerationSize4K:
+			ai.ImageGenerationSize2K, ai.ImageGenerationSize4K, ai.ImageGenerationSize8K:
 			config.ImageSize = tool.Size
 		default:
 			return nil, fmt.Errorf("google: unsupported image generation size %q", tool.Size)
@@ -672,7 +672,8 @@ func hasGoogleFileSearch(tools []ai.NativeTool) bool {
 }
 
 func supportsImageOutput(modelName string) bool {
-	return strings.Contains(strings.ToLower(modelName), "image")
+	name := strings.ToLower(modelName)
+	return strings.Contains(name, "image") || strings.HasPrefix(name, "gemini-nano-banana-")
 }
 
 // warnUnsupportedSettings reports the guarantee settings Gemini has no field
@@ -928,6 +929,9 @@ func googleThinkingLevel(modelName string, transport Transport, requested string
 	case transport == TransportGeminiAPI && (strings.HasPrefix(name, "gemini-3.1-flash-image") ||
 		strings.HasPrefix(name, "gemini-3.1-flash-lite-image")):
 		supported = []string{"MINIMAL", "HIGH"}
+	case transport == TransportGeminiAPI && strings.HasPrefix(name, "gemini-nano-banana-2.1"),
+		strings.HasPrefix(name, "gemini-nano-banana-3"):
+		supported = []string{"MINIMAL", "MEDIUM", "HIGH"}
 	case strings.HasPrefix(name, "gemini-3.7-flash"), strings.HasPrefix(name, "gemini-3.8-flash"),
 		strings.HasPrefix(name, "gemini-3.1-pro-preview"), strings.HasPrefix(name, "gemini-4-argon"),
 		strings.HasPrefix(name, "gemini-4-carbon"):
@@ -1344,7 +1348,9 @@ func googleFinishReason(reason string) ai.FinishReason {
 		"IMAGE_RECITATION": ai.FinishReasonContentFilter,
 		"LANGUAGE":         ai.FinishReasonError, "MALFORMED_FUNCTION_CALL": ai.FinishReasonError,
 		"UNEXPECTED_TOOL_CALL": ai.FinishReasonError, "TOO_MANY_TOOL_CALLS": ai.FinishReasonError,
-		"NO_IMAGE": ai.FinishReasonError,
+		"NO_IMAGE": ai.FinishReasonError, "MALFORMED_RESPONSE": ai.FinishReasonError,
+		"MISSING_THOUGHT_SIGNATURE": ai.FinishReasonError,
+		"ESCALATION":                ai.FinishReasonContentFilter, "PUP_LIMITED_DISABLED": ai.FinishReasonContentFilter,
 	}[reason]
 }
 

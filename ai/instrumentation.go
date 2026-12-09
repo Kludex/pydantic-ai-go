@@ -23,6 +23,7 @@ type instrumentationConfig struct {
 	includeContent                   bool
 	includeBinaryContent             bool
 	includeModelRequestParameters    bool
+	excludeMessageHistory            bool
 	useAggregatedUsageAttributeNames bool
 	version                          int
 	agentName                        string
@@ -80,6 +81,14 @@ func WithInstrumentationModelRequestParameters(include bool) InstrumentationOpti
 	return func(config *instrumentationConfig) { config.includeModelRequestParameters = include }
 }
 
+// WithInstrumentationMessageHistory controls whether each model request span's gen_ai.input.messages
+// holds the whole message history. It is enabled by default. Disable it to record only the current
+// request, the messages sent since the previous response, so long conversations don't repeat their
+// history on every span. The run span's pydantic_ai.all_messages still holds the stored history.
+func WithInstrumentationMessageHistory(include bool) InstrumentationOption {
+	return func(config *instrumentationConfig) { config.excludeMessageHistory = !include }
+}
+
 // WithInstrumentationAgentName sets the agent name used by Instrumentation.
 func WithInstrumentationAgentName(name string) InstrumentationOption {
 	return func(config *instrumentationConfig) {
@@ -113,6 +122,7 @@ type InstrumentedModel struct {
 	includeContent                bool
 	includeBinaryContent          bool
 	includeModelRequestParameters bool
+	excludeMessageHistory         bool
 	useAggregatedUsage            bool
 	version                       int
 }
@@ -156,8 +166,28 @@ func newInstrumentationRuntime(options []InstrumentationOption) (*InstrumentedMo
 		tokenHistogram: tokens, costHistogram: cost, firstChunkHistogram: firstChunk,
 		includeContent: config.includeContent, includeBinaryContent: config.includeBinaryContent,
 		includeModelRequestParameters: config.includeModelRequestParameters,
+		excludeMessageHistory:         config.excludeMessageHistory,
 		useAggregatedUsage:            config.useAggregatedUsageAttributeNames, version: config.version,
 	}, config.agentName, config.agentNameSet
+}
+
+// currentRequestStart returns the index of the trailing requests no response has answered yet,
+// together with any responses after them that continue a suspended response.
+func currentRequestStart(messages []ModelMessage) int {
+	index := len(messages)
+	for index > 0 {
+		if _, ok := messages[index-1].(ModelResponse); !ok {
+			break
+		}
+		index--
+	}
+	for index > 0 {
+		if _, ok := messages[index-1].(ModelRequest); !ok {
+			break
+		}
+		index--
+	}
+	return index
 }
 
 // InstrumentModel wraps model unless it is already instrumented.
@@ -349,9 +379,13 @@ func (request *instrumentedRequest) finish(
 		}
 		response = cloneModelResponse(response)
 		attributes := responseTelemetryAttributes(response)
+		inputMessages := request.messages
+		if request.model.excludeMessageHistory {
+			inputMessages = inputMessages[currentRequestStart(inputMessages):]
+		}
 		attributes = append(attributes,
 			attribute.String("gen_ai.input.messages", telemetryMessagesJSON(
-				request.messages, request.model.includeContent, request.model.includeBinaryContent, request.model.version,
+				inputMessages, request.model.includeContent, request.model.includeBinaryContent, request.model.version,
 			)),
 			attribute.String("gen_ai.output.messages", telemetryMessagesJSON(
 				[]ModelMessage{*response}, request.model.includeContent, request.model.includeBinaryContent,

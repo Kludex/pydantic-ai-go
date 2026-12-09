@@ -8,6 +8,7 @@ func (state *messageSanitizer) report() MessageSanitizationReport {
 		StrippedSystemPrompts: state.strippedSystems, StrippedCompactionParts: state.strippedCompactions,
 		DroppedFileURLSchemes: sortedSet(state.droppedSchemes), ResetFileDownloadModes: sortedModeSet(state.resetModes),
 		DroppedUploadedFileProviders: sortedSet(state.droppedProviders),
+		DroppedProviderFileURLs:      state.droppedProviderFileURLs,
 		StrippedToolCalls:            slices.Clone(state.strippedToolCalls),
 	}
 }

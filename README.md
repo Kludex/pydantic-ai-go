@@ -71,7 +71,7 @@ The type parameters are `Agent[Deps, Output]`.
 - `Output` is the final result type. Use `string` for text.
 - `WeatherArgs` becomes the tool's JSON Schema.
 
-The agent validates tool arguments before your function runs. Invalid arguments go back to the model as a retry prompt. Independent tool calls run concurrently and their results keep model order.
+The agent validates tool arguments before your function runs. Invalid arguments go back to the model as a retry prompt. Independent tool calls run concurrently and their results keep model order. Pass `WithMaxToolConcurrency(n)` to cap how many run at once in each run.
 
 Use `AddTool` instead of `AddSimpleTool` when your function needs `RunContext`. The context contains typed dependencies, usage, history, retry state, and cancellation for the current run. Pass dependencies as the third argument to `Run`. One agent can serve concurrent runs safely.
 
@@ -315,7 +315,7 @@ func TestAgent(t *testing.T) {
 | Use Amazon Bedrock Converse | [`bedrock.NewModel`](docs/bedrock.md) |
 | Retry transient provider HTTP failures | [`retries.Transport`](docs/retries.md) |
 | Add fallback models | `NewFallbackModel` |
-| Limit concurrency | `NewConcurrencyLimiter` |
+| Limit concurrency | `NewConcurrencyLimiter`, `WithMaxToolConcurrency`, and `WithToolConcurrencyGate` |
 | Enable portable prompt caching | [`Caching`, retention tiers, and stable-prefix configuration](docs/caching.md) |
 | Add agent middleware | [`Capability` and its focused hook interfaces](docs/capabilities.md) |
 | Wrap one model | [`ModelWrapper` and built-in decorators](docs/model-wrappers.md) |

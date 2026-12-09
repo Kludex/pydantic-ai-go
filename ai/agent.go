@@ -48,6 +48,7 @@ type Agent[Deps, Output any] struct {
 	outputToolPrepare  []OutputToolPrepareFunc[Deps]
 	endStrategy        EndStrategy
 	sequentialTools    bool
+	toolConcurrency    func() ConcurrencyGate
 	capabilities       []Capability
 	capabilityRoots    []Capability
 	capabilityRootIDs  []string
@@ -123,6 +124,7 @@ func NewAgent[Deps, Output any](model Model, opts ...Option) *Agent[Deps, Output
 		}
 	}
 	a.sequentialTools = cfg.sequentialTools
+	a.toolConcurrency = cfg.toolConcurrency
 	for _, tool := range cfg.nativeTools {
 		a.nativeToolEntries = append(a.nativeToolEntries, nativeToolEntry[Deps]{tool: cloneNativeTool(tool)})
 	}
@@ -448,6 +450,7 @@ type config struct {
 	promptedTemplate string
 	endStrategy      EndStrategy
 	sequentialTools  bool
+	toolConcurrency  func() ConcurrencyGate
 	nativeTools      []NativeTool
 	capabilities     []Capability
 }
@@ -523,6 +526,26 @@ func WithEndStrategy(strategy EndStrategy) Option {
 // registered with WithSequential form barriers.
 func WithSequentialToolExecution() Option {
 	return func(c *config) { c.sequentialTools = true }
+}
+
+// WithMaxToolConcurrency limits how many tool calls, output tools included, run at once within each run.
+// Every run gets its own limit. Use WithToolConcurrencyGate to share one limit across runs or agents.
+func WithMaxToolConcurrency(maxRunning int, options ...ConcurrencyLimiterOption) Option {
+	NewConcurrencyLimiter(maxRunning, options...)
+	return func(c *config) {
+		c.toolConcurrency = func() ConcurrencyGate { return NewConcurrencyLimiter(maxRunning, options...) }
+	}
+}
+
+// WithToolConcurrencyGate makes every tool call, output tools included, hold a slot of gate while it runs.
+// The gate is shared by every run of the agent. A nil gate removes the limit.
+func WithToolConcurrencyGate(gate ConcurrencyGate) Option {
+	return func(c *config) {
+		c.toolConcurrency = nil
+		if gate != nil {
+			c.toolConcurrency = func() ConcurrencyGate { return gate }
+		}
+	}
 }
 
 // WithAgentName sets the stable application name used by telemetry and

@@ -303,6 +303,49 @@ func TestGeometryInputAndRequestEdges(t *testing.T) {
 			t.Fatalf("unexpected %s geometry result: %#v %v", call.name, result, err)
 		}
 	}
+	var sent map[string]any
+	nanoAPI := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		_ = json.NewDecoder(request.Body).Decode(&sent)
+		_, _ = io.WriteString(response, `{"candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/jpeg","data":"`+
+			base64.StdEncoding.EncodeToString(jpeg)+`"}}]}}]}`)
+	}))
+	defer nanoAPI.Close()
+	for _, call := range []struct {
+		name, ratio, size string
+		settings          images.Settings
+	}{
+		{"gemini-nano-banana-3", "21:9", "8K", images.Settings{Dimensions: &images.Dimensions{Width: 12244, Height: 5248}}},
+		{"gemini-nano-banana-3", "8:1", "1K", images.Settings{AspectRatio: images.AspectRatio8To1}},
+		{"gemini-nano-banana-2.1", "1:4", "2K", images.Settings{Dimensions: &images.Dimensions{Width: 1024, Height: 4128}}},
+		{"gemini-3.1-flash-image", "21:9", "512", images.Settings{Dimensions: &images.Dimensions{Width: 784, Height: 336}}},
+	} {
+		model := imagegoogle.NewModel(call.name, imagegoogle.WithBaseURL(nanoAPI.URL), imagegoogle.WithHTTPClient(nanoAPI.Client()))
+		if _, err := model.Generate(t.Context(), "draw", nil, call.settings); err != nil {
+			t.Fatalf("%s %+v: %v", call.name, call.settings, err)
+		}
+		config := sent["generationConfig"].(map[string]any)["imageConfig"].(map[string]any)
+		if config["aspectRatio"] != call.ratio || config["imageSize"] != call.size {
+			t.Fatalf("%s %+v: unexpected image config %#v", call.name, call.settings, config)
+		}
+	}
+	for name, settings := range map[string]images.Settings{
+		"gemini-nano-banana-2.1": {Dimensions: &images.Dimensions{Width: 256, Height: 1024}},
+		"gemini-3.1-flash-image": {},
+	} {
+		if name == "gemini-3.1-flash-image" {
+			settings, _ = (imagegoogle.Settings{ImageSize: imagegoogle.ImageSize8K}).Build()
+		}
+		model := imagegoogle.NewModel(name, imagegoogle.WithBaseURL(nanoAPI.URL), imagegoogle.WithHTTPClient(nanoAPI.Client()))
+		if _, err := model.Generate(t.Context(), "draw", nil, settings); err == nil {
+			t.Fatalf("%s accepted %+v", name, settings)
+		}
+	}
+	unprofiled, _ := (imagegoogle.Settings{ImageSize: imagegoogle.ImageSize8K}).Build()
+	if _, err := imagegoogle.NewModel("future-image", imagegoogle.WithBaseURL(nanoAPI.URL),
+		imagegoogle.WithHTTPClient(nanoAPI.Client())).Generate(t.Context(), "draw", nil, unprofiled); err != nil {
+		t.Fatalf("8K on a model without a geometry profile: %v", err)
+	}
+
 	providerSettings, err := (imagegoogle.Settings{
 		Common:      images.Settings{Dimensions: &images.Dimensions{Width: 1024, Height: 1024}},
 		AspectRatio: "16:9", ImageSize: imagegoogle.ImageSize4K,

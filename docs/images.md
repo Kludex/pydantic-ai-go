@@ -119,8 +119,8 @@ Model defaults apply first. Generator defaults apply next. Per-call settings app
 `Dimensions` and `AspectRatio` are mutually exclusive. Exact dimensions never round to a nearby provider shape:
 
 - GPT Image 1.x accepts `1024x1024`, `1024x1536`, and `1536x1024`.
-- GPT Image 2 requires multiples of 16, a maximum edge of 3840, at most a 3:1 ratio, and 655,360 through 8,294,400 pixels.
-- Gemini dimensions map to the documented 512, 1K, 2K, or 4K model tiers.
+- GPT Image 2, 2.5, and 2.6 require multiples of 16, a maximum edge of 3840, at most a 3:1 ratio, and 655,360 through 8,294,400 pixels.
+- Gemini dimensions map to the documented 512, 1K, 2K, 4K, or 8K model tiers. Only Nano Banana 3 serves 8K, and a model known not to serve it fails before the request.
 - Grok Imagine dimensions map to the 1K and 2K ratio table published through the official SDK.
 
 Provider geometry takes precedence over portable geometry. The result reports the conflict in `Warnings` instead of silently hiding it. An unsupported portable shape fails before the request when the provider wire format cannot represent it.

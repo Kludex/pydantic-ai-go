@@ -238,7 +238,7 @@ func TestImageGenerationSubagentErrors(t *testing.T) {
 			},
 		})
 	})
-	for _, name := range []string{"openai-responses:gpt-image-1", "gpt-image-2"} {
+	for _, name := range []string{"openai-responses:gpt-image-1", "gpt-image-2", "openai:gpt-image-2.5-flare", "gpt-image-2.6-sunburst"} {
 		assertNativeOrLocalPanic(t, "dedicated image-generation model", func() {
 			ai.NewImageGenerationSubagentTool(ai.ImageGenerationSubagentConfig[struct{}]{
 				Model: namedModel{name: name},

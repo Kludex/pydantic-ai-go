@@ -1,0 +1,59 @@
+---
+version: 2
+interactions:
+    - id: 0
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 44
+        host: auth.openai.com
+        body: '{"client_id":"app_EMoamEEZ73f0CkXaXp7hrann"}'
+        headers:
+            Accept:
+                - application/json
+            Content-Type:
+                - application/json
+        url: https://auth.openai.com/api/accounts/deviceauth/usercode
+        method: POST
+      response:
+        proto: HTTP/2.0
+        proto_major: 2
+        proto_minor: 0
+        content_length: -1
+        uncompressed: true
+        body: '{"device_auth_id":"scrubbed","expires_at":"2099-01-01T00:00:00+00:00","interval":"5","user_code":"scrubbed"}'
+        headers:
+            Alt-Svc:
+                - h3=":443"; ma=86400
+            Cf-Cache-Status:
+                - DYNAMIC
+            Cf-Ray:
+                - a6723e088b65a01a-AMS
+            Content-Type:
+                - application/json
+            Date:
+                - Wed, 09 Dec 2026 07:19:34 GMT
+            Nel:
+                - '{"report_to":"cf-nel","success_fraction":0.1,"max_age":604800}'
+            Openai-Processing-Ms:
+                - "42"
+            Openai-Version:
+                - "2020-10-01"
+            Report-To:
+                - '{"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=0l%2BKD8V02aKWuu0QtRxdrSKiWMg53HT9dG%2Br6f%2BgafaTKolsnd%2BPvvpuVOivHX2BCnhHJ6tX9Pdol0NUsmb9MKaa3nQOlV9JpSitdNFdTDYxLzBYx66ORVMTpwbZDEnhTA%3D%3D"}]}'
+            Server:
+                - cloudflare
+            Strict-Transport-Security:
+                - max-age=31536000; includeSubDomains; preload
+            Timing-Allow-Origin:
+                - '*'
+            X-Content-Type-Options:
+                - nosniff
+            X-Openai-Proxy-Wasm:
+                - v0.1
+            X-Request-Id:
+                - 3f13dcd0-9424-456f-b797-7cbc3ba00b73
+        status: 200 OK
+        code: 200
+        duration: 189.166591ms

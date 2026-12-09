@@ -262,6 +262,8 @@ const (
 	ImageGenerationSize2K ImageGenerationSize = "2K"
 	// ImageGenerationSize4K requests the provider's 4K tier.
 	ImageGenerationSize4K ImageGenerationSize = "4K"
+	// ImageGenerationSize8K requests the provider's 8K tier, served by Google's Nano Banana 3.
+	ImageGenerationSize8K ImageGenerationSize = "8K"
 )
 
 // ImageAspectRatio identifies a portable generated-image aspect ratio.
@@ -751,7 +753,8 @@ func validateImageGenerationTool(tool ImageGenerationTool) error {
 	validSize := tool.Size == "" || tool.Size == ImageGenerationSizeAuto ||
 		tool.Size == ImageGenerationSize1024x1024 || tool.Size == ImageGenerationSize1024x1536 ||
 		tool.Size == ImageGenerationSize1536x1024 || tool.Size == ImageGenerationSize512 ||
-		tool.Size == ImageGenerationSize1K || tool.Size == ImageGenerationSize2K || tool.Size == ImageGenerationSize4K
+		tool.Size == ImageGenerationSize1K || tool.Size == ImageGenerationSize2K || tool.Size == ImageGenerationSize4K ||
+		tool.Size == ImageGenerationSize8K
 	if !validSize {
 		return fmt.Errorf("ai: invalid image generation size %q", tool.Size)
 	}

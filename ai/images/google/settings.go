@@ -14,6 +14,8 @@ const (
 	ImageSize1K  ImageSize = "1K"
 	ImageSize2K  ImageSize = "2K"
 	ImageSize4K  ImageSize = "4K"
+	// ImageSize8K is served only by Nano Banana 3.
+	ImageSize8K ImageSize = "8K"
 )
 
 const (

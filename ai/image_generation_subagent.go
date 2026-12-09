@@ -103,7 +103,8 @@ func imageGenerationFallbackModelError(model Model) error {
 	}
 	var suggestion string
 	switch name {
-	case "gpt-image-2", "gpt-image-1.5":
+	case "gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst",
+		"gpt-image-2", "gpt-image-1.5":
 		suggestion = "openai.NewResponsesModel(\"gpt-5.5\")"
 	case "gpt-image-1", "gpt-image-1-mini", "dall-e-3", "dall-e-2":
 		suggestion = "openai.NewResponsesModel(\"gpt-5.4\")"

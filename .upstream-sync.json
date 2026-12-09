@@ -2,6 +2,6 @@
   "$comment": "Tracks the upstream pydantic_ai source this Go port is synced against. The daily sync job diffs the upstream subpath between `commit` and pydantic-ai main, ports relevant changes, and bumps `commit` in the same PR.",
   "repo": "pydantic/pydantic-ai",
   "subpath": "pydantic_ai_slim/pydantic_ai",
-  "commit": "4efea40853a0c38d466cf2a4b5faab7fbf4c9812",
-  "synced_at": "2026-12-08"
+  "commit": "bb9b8c18007104abc0d626cf7f1feaa68e210776",
+  "synced_at": "2026-12-09"
 }

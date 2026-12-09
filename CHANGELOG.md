@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ### Added
 
+- `ai.WithMaxToolConcurrency` caps how many tool calls, output tools included, run at once in each run, and `ai.WithToolConcurrencyGate` shares one limit across runs or agents.
+- `ai.WithInstrumentationMessageHistory(false)` records only the current request in each model request span's `gen_ai.input.messages`.
+- `openaicodex.StartDeviceLogin` and `openaicodex.WaitForDeviceAuthorization` sign in to OpenAI Codex with a device code, for a machine without a browser.
+- `MessageSanitizationReport.DroppedProviderFileURLs` counts dropped file URLs that a provider resolves with the application's credentials.
+- Google `gemini-nano-banana-2.1` and `gemini-nano-banana-3` generate images, with their thinking levels and geometry. `ai.ImageGenerationSize8K` and `google.ImageSize8K` request Nano Banana 3's 8K tier.
+- GPT Image 2.5 and 2.6 Flare and Sunburst models take GPT Image 2 geometry, and the image-generation subagent rejects them as dedicated image models.
+- Google maps the `MALFORMED_RESPONSE`, `MISSING_THOUGHT_SIGNATURE`, `ESCALATION`, and `PUP_LIMITED_DISABLED` finish reasons.
+
 - `ai.ToolReturnOutcomeSkipped` marks the result of a call the run did not execute because a final result was already processed. The AG-UI adapter carries it across round trips, and MCP sampling does not report it as an error.
 - `openai.ChatCompatibility.SingleSystemMessage` joins leading Chat system messages into one. Crusoe sets it for Qwen models, whose chat template rejects a second leading system message.
 - `mistral.WithUserMessageAfterToolMessage` decides whether a request puts an assistant `OK` message between a tool message and a following user message.
@@ -23,6 +31,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ### Changed
 
+- `SanitizeMessages` drops client file URLs that a provider resolves with the application's credentials, such as Gemini Files API and Cloud Storage URLs and URLs without a scheme, unless `AllowUploadedFiles` is set.
+- File URL media types are inferred from the upstream PydanticAI table. It knows many more extensions, ignores `;` path parameters, and reads `.gz`-style suffixes as encodings. `.3gp` is now `audio/3gpp`, `.avi` is `video/vnd.avi`, and `.m4a` is `audio/mp4`; pass `MediaType` to keep the old values.
 - Output-tool and function-tool calls skipped after a final result are recorded with `ToolReturnOutcomeSkipped` instead of `ToolReturnOutcomeSuccess`.
 - Mistral no longer sends the assistant `OK` separator after tool messages on `api.mistral.ai`, which accepts a user message right after a tool message. Other hosts keep it.
 - OpenAI-compatible Chat streams release text held back as a possible `<think>` tag before a provider-executed tool result, so it keeps its place ahead of the result.

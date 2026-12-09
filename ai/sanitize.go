@@ -7,8 +7,8 @@ import (
 )
 
 // MessageSanitizationOptions controls which values from untrusted message history are retained.
-// The zero value strips system prompts, allows HTTP and HTTPS URLs, resets forced downloads,
-// rejects uploaded-file and workspace references, and strips unresolved trailing tool calls.
+// The zero value strips system prompts, allows public HTTP and HTTPS URLs, resets forced downloads,
+// rejects uploaded-file, provider file URL, and workspace references, and strips unresolved trailing tool calls.
 type MessageSanitizationOptions struct {
 	// AllowSystemPrompts trusts the client to own the model's highest-priority instructions.
 	AllowSystemPrompts bool
@@ -19,7 +19,9 @@ type MessageSanitizationOptions struct {
 	AllowedFileURLSchemes []string
 	// AllowedFileDownloadModes permits selected non-default modes. FileDownloadNever is always permitted.
 	AllowedFileDownloadModes []FileDownloadMode
-	// AllowUploadedFiles trusts provider-hosted references supplied by the client.
+	// AllowUploadedFiles trusts provider-hosted references supplied by the client: uploaded files, and file URLs
+	// a provider resolves with the application's credentials, such as Gemini Files API and Cloud Storage URLs
+	// or URLs without a scheme.
 	AllowUploadedFiles bool
 	// AllowWorkspaceRefs trusts client-supplied environment identities. Defaults to false.
 	AllowWorkspaceRefs bool
@@ -49,6 +51,8 @@ type MessageSanitizationReport struct {
 	ResetFileDownloadModes []FileDownloadMode
 	// DroppedUploadedFileProviders lists rejected provider-hosted references.
 	DroppedUploadedFileProviders []string
+	// DroppedProviderFileURLs counts rejected file URLs that a provider resolves with the application's credentials.
+	DroppedProviderFileURLs int
 	// StrippedToolCalls lists unresolved trailing local calls removed from history.
 	StrippedToolCalls []MessageSanitizationToolCall
 }
@@ -57,7 +61,8 @@ type MessageSanitizationReport struct {
 func (report MessageSanitizationReport) Changed() bool {
 	return report.StrippedSystemPrompts > 0 || report.StrippedWorkspaceRefs > 0 || report.StrippedCompactionParts > 0 ||
 		len(report.DroppedFileURLSchemes) > 0 || len(report.ResetFileDownloadModes) > 0 ||
-		len(report.DroppedUploadedFileProviders) > 0 || len(report.StrippedToolCalls) > 0
+		len(report.DroppedUploadedFileProviders) > 0 || report.DroppedProviderFileURLs > 0 ||
+		len(report.StrippedToolCalls) > 0
 }
 
 // SanitizeMessages removes values that are unsafe to honor from untrusted message history.
@@ -97,20 +102,21 @@ func SanitizeMessages(
 }
 
 type messageSanitizer struct {
-	allowSystemPrompts    bool
-	stripCompactionParts  bool
-	allowUploadedFiles    bool
-	allowWorkspaceRefs    bool
-	strippedWorkspaceRefs int
-	allowedSchemes        map[string]struct{}
-	allowedModes          map[FileDownloadMode]struct{}
-	resolvedToolCallIDs   map[string]struct{}
-	strippedSystems       int
-	strippedCompactions   int
-	droppedSchemes        map[string]struct{}
-	resetModes            map[FileDownloadMode]struct{}
-	droppedProviders      map[string]struct{}
-	strippedToolCalls     []MessageSanitizationToolCall
+	allowSystemPrompts      bool
+	stripCompactionParts    bool
+	allowUploadedFiles      bool
+	allowWorkspaceRefs      bool
+	strippedWorkspaceRefs   int
+	allowedSchemes          map[string]struct{}
+	allowedModes            map[FileDownloadMode]struct{}
+	resolvedToolCallIDs     map[string]struct{}
+	strippedSystems         int
+	strippedCompactions     int
+	droppedSchemes          map[string]struct{}
+	resetModes              map[FileDownloadMode]struct{}
+	droppedProviders        map[string]struct{}
+	droppedProviderFileURLs int
+	strippedToolCalls       []MessageSanitizationToolCall
 }
 
 func newMessageSanitizer(options MessageSanitizationOptions) (*messageSanitizer, error) {

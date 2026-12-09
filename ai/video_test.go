@@ -12,7 +12,8 @@ import (
 
 func TestVideoURLProperties(t *testing.T) {
 	for rawURL, want := range map[string]string{
-		"https://example.com/a.3gp":  "video/3gpp",
+		"https://example.com/a.3gp":  "audio/3gpp",
+		"https://example.com/a.m4v":  "video/mp4",
 		"https://example.com/a.flv":  "video/x-flv",
 		"https://example.com/a.mkv":  "video/x-matroska",
 		"https://example.com/a.mov":  "video/quicktime",
@@ -45,7 +46,7 @@ func TestVideoURLProperties(t *testing.T) {
 			t.Fatalf("URL %q was classified as YouTube", rawURL)
 		}
 	}
-	for _, rawURL := range []string{"https://example.com/video", "://invalid"} {
+	for _, rawURL := range []string{"https://example.com/video", "://invalid", "https://example.com/a.gz", "https://example.com/a.MP4.GZ"} {
 		if _, err := (ai.VideoURL{URL: rawURL}).ResolvedMediaType(); err == nil {
 			t.Fatalf("media type for %q was inferred", rawURL)
 		}

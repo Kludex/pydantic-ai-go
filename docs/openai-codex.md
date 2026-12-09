@@ -166,6 +166,40 @@ The public Codex OAuth client pins `http://localhost:1455/auth/callback`. `Excha
 
 `OAuthFlow` uses authorization code flow with an S256 PKCE challenge. The HTTP client remains caller-owned and is used for the token exchange.
 
+## Log in with a device code
+
+Use the device-code login on a machine without a browser or a reachable localhost. The user enters a short code on another device.
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+
+	"github.com/Kludex/pydantic-ai-go/ai/models/openaicodex"
+)
+
+func main() {
+	ctx := context.Background()
+	authorization, err := openaicodex.StartDeviceLogin(ctx, http.DefaultClient)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("Open %s and enter %s\n", authorization.VerificationURI, authorization.UserCode)
+
+	credentials, err := openaicodex.WaitForDeviceAuthorization(ctx, http.DefaultClient, authorization)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("Connected account %s\n", credentials.AccountID)
+}
+```
+
+`WaitForDeviceAuthorization` waits `Interval` before each poll. It returns `ErrDeviceCodeExpired` when the code expires, or after 15 minutes when the service gives no expiry. Cancel `ctx` to stop earlier. Redirects are never followed, so the one-time code stays on `auth.openai.com`. Start a new login after any failure.
+
 ## Credential safety
 
 The model adds `Authorization`, `chatgpt-account-id`, and `originator` only for HTTPS requests to the host and port of its base URL, `chatgpt.com` by default. A redirect to another host, another port, or plaintext HTTP does not receive those values.

@@ -131,6 +131,7 @@ func specializeAgentOutput[Output, Deps, AgentOutput any](
 		outputToolPrepare:  slices.Clone(agent.outputToolPrepare),
 		endStrategy:        agent.endStrategy,
 		sequentialTools:    agent.sequentialTools,
+		toolConcurrency:    agent.toolConcurrency,
 		capabilities:       slices.Clone(agent.capabilities),
 		capabilityRoots:    slices.Clone(agent.capabilityRoots),
 		capabilityRootIDs:  slices.Clone(agent.capabilityRootIDs),

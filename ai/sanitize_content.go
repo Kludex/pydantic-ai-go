@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"golang.org/x/net/idna"
 )
 
 func (state *messageSanitizer) userContents(contents []UserContent) ([]UserContent, error) {
@@ -74,6 +76,11 @@ func (state *messageSanitizer) fileURL(rawURL string, mode FileDownloadMode) (Fi
 			return FileDownloadNever, false, nil
 		}
 	}
+	if !state.allowUploadedFiles && (scheme == "" || scheme == "http" || scheme == "https") &&
+		isProviderFileURL(parsed) {
+		state.droppedProviderFileURLs++
+		return FileDownloadNever, false, nil
+	}
 	if mode != FileDownloadNever {
 		if _, allowed := state.allowedModes[mode]; !allowed {
 			state.resetModes[mode] = struct{}{}
@@ -81,6 +88,31 @@ func (state *messageSanitizer) fileURL(rawURL string, mode FileDownloadMode) (Fi
 		}
 	}
 	return mode, true, nil
+}
+
+var providerFileHosts = []string{"generativelanguage.googleapis.com", "storage.googleapis.com"}
+
+var providerFileHostProfile = idna.New(idna.MapForLookup(), idna.VerifyDNSLength(true))
+
+// isProviderFileURL reports whether some model may send the URL for its provider to resolve with the
+// application's credentials: a Gemini Files API or Cloud Storage URL, or one without a scheme or host.
+func isProviderFileURL(parsed *url.URL) bool {
+	scheme := strings.ToLower(parsed.Scheme)
+	host := parsed.Hostname()
+	if scheme != "http" && scheme != "https" || host == "" || len(host) > 253 {
+		return true
+	}
+	host, err := providerFileHostProfile.ToASCII(host)
+	if err != nil {
+		return true
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, known := range providerFileHosts {
+		if host == known || strings.HasSuffix(host, "."+known) {
+			return true
+		}
+	}
+	return false
 }
 
 func (state *messageSanitizer) toolReturnContent(content any) (any, bool, error) {

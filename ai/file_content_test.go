@@ -77,7 +77,7 @@ func TestFileContentProperties(t *testing.T) {
 	}
 	for rawURL, want := range map[string]string{
 		"https://example.com/speech.aac":  "audio/aac",
-		"https://example.com/speech.m4a":  "audio/mp4a-latm",
+		"https://example.com/speech.m4a":  "audio/mp4",
 		"https://example.com/speech.opus": "audio/ogg",
 		"https://example.com/speech.wav":  "audio/wav",
 	} {
@@ -87,9 +87,16 @@ func TestFileContentProperties(t *testing.T) {
 		}
 	}
 	for rawURL, want := range map[string]string{
-		"https://example.com/report.docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-		"https://example.com/report.md":   "text/markdown",
-		"https://example.com/report.pdf":  "application/pdf",
+		"https://example.com/report.docx":            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		"https://example.com/report.md":              "text/markdown",
+		"https://example.com/report.pdf":             "application/pdf",
+		"https://example.com/report.pdf;session=abc": "application/pdf",
+		"https://example.com/a/file.PY?x=1#frag":     "text/x-python",
+		"https://example.com/main.go":                "text/x-go",
+		"https://example.com/events.jsonl":           "application/jsonl",
+		"https://example.com/data.csv.gz":            "text/csv",
+		"https://example.com/archive.TGZ":            "application/x-tar",
+		"https://example.com/drawing.svgz":           "image/svg+xml",
 	} {
 		mediaType, err := (ai.DocumentURL{URL: rawURL}).ResolvedMediaType()
 		if err != nil || mediaType != want {

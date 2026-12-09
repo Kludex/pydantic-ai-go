@@ -143,6 +143,21 @@ func TestValidationAndProviderErrors(t *testing.T) {
 	if _, err := imageopenai.NewModel("future").Generate(t.Context(), "draw", nil, images.Settings{AspectRatio: images.AspectRatio1To1}); err == nil {
 		t.Fatal("unknown ratio mapping accepted")
 	}
+	var sizeBody map[string]any
+	sizes := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		_ = json.NewDecoder(request.Body).Decode(&sizeBody)
+		_, _ = io.WriteString(response, `{"data":[{"b64_json":"`+base64.StdEncoding.EncodeToString(png)+`"}]}`)
+	}))
+	defer sizes.Close()
+	for _, name := range []string{
+		"gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst-2026-01-01",
+	} {
+		_, err := imageopenai.NewModel(name, imageopenai.WithBaseURL(sizes.URL), imageopenai.WithHTTPClient(sizes.Client())).
+			Generate(t.Context(), "draw", nil, images.Settings{AspectRatio: images.AspectRatio16To9})
+		if err != nil || sizeBody["size"] != "1280x720" {
+			t.Fatalf("%s: size=%v err=%v", name, sizeBody["size"], err)
+		}
+	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		response.WriteHeader(http.StatusBadRequest)

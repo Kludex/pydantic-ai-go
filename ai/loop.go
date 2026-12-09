@@ -296,6 +296,7 @@ func (a *Agent[Deps, Output]) newRun(
 		runSettingsFuncs: slices.Clone(cfg.settingsFuncs), runInstructionsFuncs: slices.Clone(cfg.instructionsFuncs),
 		runMetadata: cloneSchemaMap(cfg.metadata), runMetadataFuncs: slices.Clone(cfg.metadataFuncs),
 		prompt:           cloneUserPromptPart(prompt),
+		toolConcurrency:  a.newToolConcurrencyGate(),
 		explicitRunModel: cfg.model != nil, staticModelID: cfg.modelID,
 		runModelSelectors: slices.Clone(cfg.modelSelectors), resolvedModels: make(map[string]Model),
 		pendingMessages:    &pendingMessageQueue{},
@@ -777,6 +778,7 @@ type run[Deps, Output any] struct {
 	currentOutputTool          *ToolDefinition
 	currentOutputValidator     *schema.Validator
 	tools                      []toolEntry[Deps]
+	toolConcurrency            ConcurrencyGate
 	nativeToolEntries          []nativeToolEntry[Deps]
 	toolsets                   []Toolset[Deps]
 	toolsetClosers             []ToolsetCloseFunc
@@ -3274,7 +3276,24 @@ func (r *run[Deps, Output]) executeIndexBatch(
 	return nil
 }
 
+func (a *Agent[Deps, Output]) newToolConcurrencyGate() ConcurrencyGate {
+	if a.toolConcurrency == nil {
+		return nil
+	}
+	return a.toolConcurrency()
+}
+
 func (r *run[Deps, Output]) executeOne(ctx context.Context, call ToolCallPart) callOutcome[Output] {
+	if r.toolConcurrency != nil {
+		source := "tool:unknown"
+		if _, known := r.currentTools[call.ToolName]; known || r.isOutputCall(call) {
+			source = "tool:" + call.ToolName
+		}
+		if err := r.toolConcurrency.Acquire(ctx, source); err != nil {
+			return callOutcome[Output]{err: err}
+		}
+		defer r.toolConcurrency.Release()
+	}
 	part, extraParts, output, err := r.executeCall(ctx, call)
 	entry, registered := r.findTool(call.ToolName)
 	_, available := r.currentTools[call.ToolName]

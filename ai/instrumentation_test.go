@@ -916,3 +916,38 @@ func TestResumedChatSpanReportsOnlyWhatTheRequestBilled(t *testing.T) {
 		t.Fatalf("chat spans = %d, want 1", chats)
 	}
 }
+
+func TestInstrumentedModelMessageHistory(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	t.Cleanup(func() { _ = provider.Shutdown(t.Context()) })
+	history := []ai.ModelMessage{
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "old question"}}},
+		ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "old answer"}}},
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "current question"}}},
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "current follow-up"}}},
+		ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "suspended answer"}}},
+	}
+	for include, want := range map[bool][]string{
+		true:  {"old question", "old answer", "current question", "current follow-up", "suspended answer"},
+		false: {"current question", "current follow-up", "suspended answer"},
+	} {
+		exporter.Reset()
+		model := ai.NewInstrumentedModel(
+			fallbackTextModel("history", "reply", nil),
+			ai.WithInstrumentationTracerProvider(provider), ai.WithInstrumentationMessageHistory(include),
+		)
+		if _, err := model.Request(t.Context(), history, ai.ModelRequestParams{}); err != nil {
+			t.Fatal(err)
+		}
+		input, _ := instrumentationSpanAttributes(exporter.GetSpans()[0].Attributes)["gen_ai.input.messages"].(string)
+		for _, text := range want {
+			if !strings.Contains(input, text) {
+				t.Fatalf("include=%v: input %s lacks %q", include, input, text)
+			}
+		}
+		if !include && strings.Contains(input, "old") {
+			t.Fatalf("history was recorded: %s", input)
+		}
+	}
+}

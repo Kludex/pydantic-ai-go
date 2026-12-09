@@ -1,7 +1,9 @@
 package ai_test
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
@@ -184,6 +186,9 @@ func TestSanitizeMessagesRejectsMalformedNestedFileURLs(t *testing.T) {
 		"tool return": {ai.ModelRequest{Parts: []ai.RequestPart{ai.ToolReturnPart{Content: map[string]any{
 			"nested": []any{ai.ImageURL{URL: "https://%zz/image.png"}},
 		}}}}},
+		"encoded provider host": {ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Contents: []ai.UserContent{
+			ai.DocumentURL{URL: "https://generativelanguage%2Egoogleapis.com/v1beta/files/abc123"},
+		}}}}},
 		"native return": {ai.ModelResponse{Parts: []ai.ResponsePart{ai.NativeToolReturnPart{
 			Content: ai.AudioURL{URL: "https://%zz/audio.mp3"},
 		}}}},
@@ -244,5 +249,109 @@ func TestSanitizeMessagesValidatesOptionsAndURLs(t *testing.T) {
 	}
 	if _, _, err := ai.SanitizeMessages([]ai.ModelMessage{&ai.ModelRequest{}}, ai.MessageSanitizationOptions{}); err == nil {
 		t.Fatal("expected unsupported message error")
+	}
+}
+
+func TestSanitizeMessagesDropsProviderFileURLs(t *testing.T) {
+	providerURLs := []string{
+		"https://generativelanguage.googleapis.com/v1beta/files/abc123",
+		"https://generativelanguage.googleapis.com/v1/files/abc123",
+		"https://GENERATIVELANGUAGE.googleapis.com/v1beta/files/abc123",
+		"HTTPS://generativelanguage.googleapis.com/v1beta/files/abc123",
+		"http://generativelanguage.googleapis.com/v1beta/files/abc123",
+		"https://generativelanguage.googleapis.com./v1beta/files/abc123",
+		"https://generativelanguage.googleapis.com:443/v1beta/files/abc123",
+		"https://user@generativelanguage.googleapis.com/files/abc123",
+		"https://\uff47enerativelanguage.googleapis.com/v1beta/files/abc123",
+		"https://storage.googleapis.com\u3002/bucket/key.pdf",
+		"https:\\\\generativelanguage.googleapis.com\\v1beta\\files\\abc123",
+		"https:///files/abc123",
+		"https://a..b/report.pdf",
+		"https://" + strings.Repeat("a", 254) + "/report.pdf",
+		"files/abc123",
+		"https://storage.googleapis.com/bucket/uploads/u1/report.pdf",
+		"https://bucket.storage.googleapis.com/uploads/u1/report.pdf",
+		"https://Storage.GoogleAPIs.com/bucket/report.pdf",
+		"//storage.googleapis.com/bucket/report.pdf",
+		"bucket/report.pdf",
+	}
+	publicURLs := []string{
+		"https://example.com/report.pdf",
+		"http://example.com/report.pdf",
+		"https://generativelanguage.googleapis.com.example.com/v1beta/files/abc123",
+		"https://b\u00fccher.example/report.pdf",
+		"https://www.youtube.com/watch?v=lCdaVNyHtjU",
+	}
+	positions := map[string]func(ai.DocumentURL) []ai.ModelMessage{
+		"user prompt": func(file ai.DocumentURL) []ai.ModelMessage {
+			return []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{
+				ai.UserPromptPart{Contents: []ai.UserContent{ai.TextContent{Text: "Summarize."}, file}},
+			}}}
+		},
+		"tool return": func(file ai.DocumentURL) []ai.ModelMessage {
+			return []ai.ModelMessage{
+				ai.ModelResponse{Parts: []ai.ResponsePart{ai.ToolCallPart{ToolName: "read", ToolCallID: "call-1"}}},
+				ai.ModelRequest{Parts: []ai.RequestPart{ai.ToolReturnPart{
+					ToolName: "read", ToolCallID: "call-1", Content: map[string]any{"files": []any{file}},
+				}}},
+			}
+		},
+		"native tool return": func(file ai.DocumentURL) []ai.ModelMessage {
+			return []ai.ModelMessage{ai.ModelResponse{Parts: []ai.ResponsePart{
+				ai.NativeToolCallPart{ToolName: "read", ToolCallID: "call-1", ProviderName: "google"},
+				ai.NativeToolReturnPart{ToolName: "read", ToolCallID: "call-1", ProviderName: "google", Content: []any{file}},
+			}}}
+		},
+	}
+	for position, history := range positions {
+		for _, rawURL := range providerURLs {
+			file := ai.DocumentURL{URL: rawURL, MediaType: "application/pdf"}
+			sanitized, report, err := ai.SanitizeMessages(history(file), ai.MessageSanitizationOptions{})
+			if err != nil || report.DroppedProviderFileURLs != 1 || !report.Changed() ||
+				strings.Contains(fmt.Sprintf("%#v", sanitized), "DocumentURL") {
+				t.Fatalf("%s %q: sanitized=%#v report=%+v err=%v", position, rawURL, sanitized, report, err)
+			}
+			sanitized, report, err = ai.SanitizeMessages(
+				history(file), ai.MessageSanitizationOptions{AllowUploadedFiles: true},
+			)
+			if err != nil || report.DroppedProviderFileURLs != 0 || !strings.Contains(fmt.Sprintf("%#v", sanitized), "DocumentURL") {
+				t.Fatalf("%s %q with uploads allowed: sanitized=%#v report=%+v err=%v", position, rawURL, sanitized, report, err)
+			}
+		}
+		for _, rawURL := range publicURLs {
+			file := ai.DocumentURL{URL: rawURL, MediaType: "application/pdf"}
+			sanitized, report, err := ai.SanitizeMessages(history(file), ai.MessageSanitizationOptions{})
+			if err != nil || report.DroppedProviderFileURLs != 0 || !strings.Contains(fmt.Sprintf("%#v", sanitized), "DocumentURL") {
+				t.Fatalf("%s %q: sanitized=%#v report=%+v err=%v", position, rawURL, sanitized, report, err)
+			}
+		}
+	}
+
+	for _, options := range []ai.MessageSanitizationOptions{{}, {AllowUploadedFiles: true}} {
+		_, report, err := ai.SanitizeMessages(positions["user prompt"](ai.DocumentURL{URL: "gs://bucket/report.pdf"}), options)
+		if err != nil || report.DroppedProviderFileURLs != 0 || !reflect.DeepEqual(report.DroppedFileURLSchemes, []string{"gs"}) {
+			t.Fatalf("gs URL with %+v: report=%+v err=%v", options, report, err)
+		}
+	}
+	sanitized, report, err := ai.SanitizeMessages(
+		positions["user prompt"](ai.DocumentURL{URL: "gs://bucket/report.pdf"}),
+		ai.MessageSanitizationOptions{AllowedFileURLSchemes: []string{"http", "https", "gs"}},
+	)
+	if err != nil || report.Changed() || !strings.Contains(fmt.Sprintf("%#v", sanitized), "gs://bucket") {
+		t.Fatalf("allowed gs URL: sanitized=%#v report=%+v err=%v", sanitized, report, err)
+	}
+
+	sanitized, report, err = ai.SanitizeMessages([]ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{
+		ai.UserPromptPart{Contents: []ai.UserContent{
+			ai.DocumentURL{URL: "https://generativelanguage.googleapis.com/v1/files/abc123", ForceDownload: ai.FileDownloadSafe},
+			ai.DocumentURL{URL: "https://example.com/report.pdf", ForceDownload: ai.FileDownloadSafe},
+		}},
+	}}}, ai.MessageSanitizationOptions{})
+	want := []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{
+		ai.UserPromptPart{Contents: []ai.UserContent{ai.DocumentURL{URL: "https://example.com/report.pdf"}}},
+	}}}
+	if err != nil || !reflect.DeepEqual(sanitized, want) || report.DroppedProviderFileURLs != 1 ||
+		!reflect.DeepEqual(report.ResetFileDownloadModes, []ai.FileDownloadMode{ai.FileDownloadSafe}) {
+		t.Fatalf("mixed force download: sanitized=%#v report=%+v err=%v", sanitized, report, err)
 	}
 }

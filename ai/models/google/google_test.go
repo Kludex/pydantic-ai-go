@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -357,6 +358,7 @@ func TestThinkingSettings(t *testing.T) {
 		level      string
 		include    bool
 		hasInclude bool
+		options    []google.Option
 	}{
 		"disabled budget": {
 			model: "gemini-2.5-flash-lite", settings: &ai.ThinkingSettings{Level: ai.ThinkingLevelDisabled},
@@ -484,6 +486,26 @@ func TestThinkingSettings(t *testing.T) {
 			model: "gemini-3.1-flash-lite-image", settings: &ai.ThinkingSettings{Level: ai.ThinkingLevelMedium},
 			level: "HIGH", include: true, hasInclude: true,
 		},
+		"nano banana 2.1 low snaps down on the Gemini API": {
+			model: "gemini-nano-banana-2.1", settings: &ai.ThinkingSettings{Level: ai.ThinkingLevelLow},
+			level: "MINIMAL", include: true, hasInclude: true,
+		},
+		"nano banana 2.1 medium on the Gemini API": {
+			model: "gemini-nano-banana-2.1", settings: &ai.ThinkingSettings{Level: ai.ThinkingLevelMedium},
+			level: "MEDIUM", include: true, hasInclude: true,
+		},
+		"nano banana 2.1 low on Vertex AI": {
+			model: "gemini-nano-banana-2.1", settings: &ai.ThinkingSettings{Level: ai.ThinkingLevelLow},
+			level: "LOW", include: true, hasInclude: true, options: []google.Option{google.WithProvider(google.ProviderConfig{Transport: google.TransportVertexAI})},
+		},
+		"nano banana 3 low snaps down on Vertex AI": {
+			model: "gemini-nano-banana-3", settings: &ai.ThinkingSettings{Level: ai.ThinkingLevelLow},
+			level: "MINIMAL", include: true, hasInclude: true, options: []google.Option{google.WithProvider(google.ProviderConfig{Transport: google.TransportVertexAI})},
+		},
+		"nano banana 3 medium": {
+			model: "gemini-nano-banana-3", settings: &ai.ThinkingSettings{Level: ai.ThinkingLevelMedium},
+			level: "MEDIUM", include: true, hasInclude: true,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var body map[string]any
@@ -492,7 +514,7 @@ func TestThinkingSettings(t *testing.T) {
 					t.Error(err)
 				}
 				_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"done"}]}}]}`))
-			})
+			}, test.options...)
 			_, err := model.Request(t.Context(), nil, ai.ModelRequestParams{Settings: ai.ModelSettings{
 				Thinking: test.settings,
 			}})
@@ -692,7 +714,8 @@ func TestGoogleModelArmorAndSPIIFinishReasons(t *testing.T) {
 func TestGoogleImageRecitationAndTooManyToolCallsFinishReasons(t *testing.T) {
 	for reason, want := range map[string]ai.FinishReason{
 		"IMAGE_RECITATION": ai.FinishReasonContentFilter, "TOO_MANY_TOOL_CALLS": ai.FinishReasonError,
-		"IMAGE_OTHER": "",
+		"IMAGE_OTHER": "", "MALFORMED_RESPONSE": ai.FinishReasonError, "MISSING_THOUGHT_SIGNATURE": ai.FinishReasonError,
+		"ESCALATION": ai.FinishReasonContentFilter, "PUP_LIMITED_DISABLED": ai.FinishReasonContentFilter,
 	} {
 		t.Run(reason, func(t *testing.T) {
 			model := newServer(t, func(response http.ResponseWriter, _ *http.Request) {
@@ -1624,6 +1647,24 @@ func TestGoogleVertexImageGenerationConfig(t *testing.T) {
 	image = body["generationConfig"].(map[string]any)["imageConfig"].(map[string]any)
 	if image["outputMimeType"] != "image/jpeg" || image["outputCompressionQuality"] != float64(85) {
 		t.Fatalf("compression did not default Vertex output to JPEG: %#v", image)
+	}
+	nanoBanana := google.NewModel("gemini-nano-banana-3", google.WithProvider(google.ProviderConfig{
+		Transport: google.TransportVertexAI, Name: "google-cloud", BaseURL: server.URL,
+		APIKey: "key", HTTPClient: server.Client(),
+	}))
+	if !nanoBanana.ModelProfile().SupportsImageOutput ||
+		!nanoBanana.SupportsNativeTool(ai.ImageGenerationTool{Size: ai.ImageGenerationSize8K}) {
+		t.Fatal("Nano Banana 3 does not generate images")
+	}
+	if _, err := nanoBanana.Request(t.Context(), nil, ai.ModelRequestParams{NativeTools: []ai.NativeTool{
+		ai.ImageGenerationTool{Size: ai.ImageGenerationSize8K},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	config := body["generationConfig"].(map[string]any)
+	if config["imageConfig"].(map[string]any)["imageSize"] != "8K" ||
+		!slices.Contains(config["responseModalities"].([]any), any("IMAGE")) {
+		t.Fatalf("unexpected Nano Banana image config: %#v", config)
 	}
 	messages := []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{
 		Contents: []ai.UserContent{ai.UploadedFile{

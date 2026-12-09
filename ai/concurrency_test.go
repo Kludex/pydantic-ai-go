@@ -222,3 +222,158 @@ func TestToolErrorCancelsConcurrentCalls(t *testing.T) {
 		t.Fatal("concurrent tool did not observe cancellation")
 	}
 }
+
+type peakTracker struct {
+	mu           sync.Mutex
+	active, peak int
+}
+
+func (tracker *peakTracker) enter() {
+	tracker.mu.Lock()
+	tracker.active++
+	tracker.peak = max(tracker.peak, tracker.active)
+	tracker.mu.Unlock()
+	time.Sleep(10 * time.Millisecond)
+	tracker.mu.Lock()
+	tracker.active--
+	tracker.mu.Unlock()
+}
+
+func TestMaxToolConcurrencyCapsConcurrentCalls(t *testing.T) {
+	names := []string{"a", "b", "c", "d", "e", "f"}
+	for name, test := range map[string]struct {
+		options []ai.Option
+		peak    int
+	}{
+		"unlimited":     {peak: 6},
+		"limited":       {options: []ai.Option{ai.WithMaxToolConcurrency(2)}, peak: 2},
+		"sequential":    {options: []ai.Option{ai.WithMaxToolConcurrency(2), ai.WithSequentialToolExecution()}, peak: 1},
+		"gate removed":  {options: []ai.Option{ai.WithMaxToolConcurrency(2), ai.WithToolConcurrencyGate(nil)}, peak: 6},
+		"gate replaced": {options: []ai.Option{ai.WithMaxToolConcurrency(2), ai.WithToolConcurrencyGate(ai.NewConcurrencyLimiter(3))}, peak: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agent := ai.NewAgent[deps, string](twoToolModel(t, names...), test.options...)
+			tracker := &peakTracker{}
+			for _, name := range names {
+				ai.AddSimpleTool(agent, name, func(context.Context, struct{}) (string, error) {
+					tracker.enter()
+					return "ok", nil
+				})
+			}
+			if _, err := agent.Run(t.Context(), "go", deps{}); err != nil {
+				t.Fatal(err)
+			}
+			if tracker.peak != test.peak {
+				t.Fatalf("peak = %d, want %d", tracker.peak, test.peak)
+			}
+		})
+	}
+}
+
+func TestMaxToolConcurrencyIsPerRunAndGateIsShared(t *testing.T) {
+	for name, test := range map[string]struct {
+		option ai.Option
+		peak   int32
+	}{
+		"per run": {option: ai.WithMaxToolConcurrency(2), peak: 4},
+		"shared":  {option: ai.WithToolConcurrencyGate(ai.NewConcurrencyLimiter(2)), peak: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agent := ai.NewAgent[deps, string](twoToolModel(t, "a", "b", "c"), test.option)
+			var active, peak atomic.Int32
+			saturated := make(chan struct{})
+			var saturate sync.Once
+			release := make(chan struct{})
+			for _, name := range []string{"a", "b", "c"} {
+				ai.AddSimpleTool(agent, name, func(context.Context, struct{}) (string, error) {
+					now := active.Add(1)
+					defer active.Add(-1)
+					for {
+						current := peak.Load()
+						if now <= current || peak.CompareAndSwap(current, now) {
+							break
+						}
+					}
+					if now == test.peak {
+						saturate.Do(func() { close(saturated) })
+					}
+					<-release
+					return "ok", nil
+				})
+			}
+			var wg sync.WaitGroup
+			for range 2 {
+				wg.Go(func() {
+					if _, err := agent.Run(t.Context(), "go", deps{}); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			<-saturated
+			time.Sleep(20 * time.Millisecond)
+			close(release)
+			wg.Wait()
+			if peak.Load() != test.peak {
+				t.Fatalf("peak = %d, want %d", peak.Load(), test.peak)
+			}
+		})
+	}
+}
+
+type recordingGate struct {
+	*ai.ConcurrencyLimiter
+	mu      sync.Mutex
+	sources []string
+}
+
+func (gate *recordingGate) Acquire(ctx context.Context, source string) error {
+	gate.mu.Lock()
+	gate.sources = append(gate.sources, source)
+	gate.mu.Unlock()
+	return gate.ConcurrencyLimiter.Acquire(ctx, source)
+}
+
+func TestToolConcurrencyGateSeesOutputAndUnknownTools(t *testing.T) {
+	for _, strategy := range []ai.EndStrategy{ai.EndStrategyEarly, ai.EndStrategyGraceful, ai.EndStrategyExhaustive} {
+		t.Run(string(strategy), func(t *testing.T) {
+			model := fakes.NewFunctionModel(func(_ context.Context, msgs []ai.ModelMessage, _ ai.ModelRequestParams) (*ai.ModelResponse, error) {
+				if len(msgs) == 1 {
+					return &ai.ModelResponse{Parts: []ai.ResponsePart{strategyCall("made_up_tool", "c1", `{}`)}}, nil
+				}
+				return &ai.ModelResponse{Parts: []ai.ResponsePart{strategyCall("final_result", "c2", `{"value":1}`)}}, nil
+			})
+			gate := &recordingGate{ConcurrencyLimiter: ai.NewConcurrencyLimiter(1)}
+			agent := ai.NewAgent[deps, strategyOutput](model, ai.WithEndStrategy(strategy), ai.WithToolConcurrencyGate(gate))
+			result, err := agent.Run(t.Context(), "go", deps{})
+			if err != nil || result.Output.Value != 1 {
+				t.Fatalf("result = %+v, %v", result, err)
+			}
+			if !slices.Equal(gate.sources, []string{"tool:unknown", "tool:final_result"}) {
+				t.Fatalf("sources = %v", gate.sources)
+			}
+		})
+	}
+}
+
+func TestMaxToolConcurrencyQueueLimitFailsTheRun(t *testing.T) {
+	gate := ai.NewConcurrencyLimiter(1, ai.WithMaxQueued(0))
+	if err := gate.Acquire(t.Context(), "holder"); err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Release()
+	agent := ai.NewAgent[deps, string](twoToolModel(t, "a"), ai.WithToolConcurrencyGate(gate))
+	ai.AddSimpleTool(agent, "a", func(context.Context, struct{}) (string, error) { return "ok", nil })
+	_, err := agent.Run(t.Context(), "go", deps{})
+	if !errors.Is(err, ai.ErrConcurrencyLimitExceeded) {
+		t.Fatalf("err = %v, want ErrConcurrencyLimitExceeded", err)
+	}
+}
+
+func TestMaxToolConcurrencyRejectsInvalidLimit(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected panic")
+		}
+	}()
+	ai.WithMaxToolConcurrency(0)
+}

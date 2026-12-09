@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"path"
 	"strings"
 	"time"
 )
@@ -361,7 +360,7 @@ func (file UploadedFile) ResolvedMediaType() string {
 	}
 	parsed, err := url.Parse(file.FileID)
 	if err == nil {
-		if mediaType := mediaTypesByExtension[strings.ToLower(path.Ext(parsed.Path))]; mediaType != "" {
+		if mediaType := inferMediaType(parsed.Path); mediaType != "" {
 			return mediaType
 		}
 	}

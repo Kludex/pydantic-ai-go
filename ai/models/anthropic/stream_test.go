@@ -230,7 +230,7 @@ func TestStreamEvents(t *testing.T) {
 		start.ToolCallID != "c1" || args != `{"x":1}` || len(citations) != 2 ||
 		citations[0]["type"] != "char_location" || citations[1]["type"] != "page_location" || compaction.PartID != "3" ||
 		compaction.Content != "Summary." || compaction.ProviderName != "anthropic" ||
-		compaction.ProviderDetails["encrypted_content"] != "opaque" {
+		compaction.EncryptedContent != "opaque" {
 		t.Fatalf(
 			"unexpected events: text=%q thinking=%q compaction=%+v start=%+v args=%q",
 			text, thinking, compaction, start, args,

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
+	"github.com/Kludex/pydantic-ai-go/ai/internal/compaction"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/contextwindow"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/download"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/promptcache"
@@ -1107,13 +1108,12 @@ func anthropicMaxOutputTokens(modelName string) int {
 	return 0
 }
 
-// requestsOutputBeta reports a beta such as output-300k-2026-03-24 that raises the maximum output,
-// leaving a larger max_tokens for the API to judge.
-func requestsOutputBeta(headers map[string]string) bool {
+// requestsAnthropicBeta reports a requested beta starting with prefix.
+func requestsAnthropicBeta(headers map[string]string, prefix string) bool {
 	for name, value := range headers {
 		if strings.EqualFold(name, "anthropic-beta") &&
 			slices.ContainsFunc(strings.Split(value, ","), func(beta string) bool {
-				return strings.HasPrefix(strings.TrimSpace(beta), "output-")
+				return strings.HasPrefix(strings.TrimSpace(beta), prefix)
 			}) {
 			return true
 		}
@@ -1457,9 +1457,18 @@ func (m *Model) buildPayload(
 		}
 		req.System = blocks
 	}
+	// A beta such as output-300k-2026-03-24 raises the maximum output, leaving max_tokens for the API to judge.
 	if maximum := anthropicMaxOutputTokens(m.name); req.MaxTokens > maximum && maximum > 0 &&
-		!requestsOutputBeta(params.Settings.ExtraHeaders) {
+		!requestsAnthropicBeta(params.Settings.ExtraHeaders, "output-") {
 		req.MaxTokens = maximum
+	}
+	// The Claude API rejects max_tokens <= budget_tokens, except with interleaved thinking:
+	// https://platform.claude.com/docs/en/build-with-claude/extended-thinking#budget-rules-and-tuning
+	if m.legacyBedrockClient == nil && strings.HasPrefix(m.name, "claude-") && thinking != nil &&
+		thinking.Type == "enabled" && params.Settings.Thinking.TokenBudget == nil &&
+		req.MaxTokens > 1024 && req.MaxTokens <= thinking.BudgetTokens &&
+		!requestsAnthropicBeta(params.Settings.ExtraHeaders, "interleaved-thinking-2025-05-14") {
+		thinking.BudgetTokens = max(1024, req.MaxTokens-4096)
 	}
 	if req.MaxTokens == 0 {
 		req.MaxTokens = defaultAnthropicMaxTokens(m.name)
@@ -1467,7 +1476,7 @@ func (m *Model) buildPayload(
 			req.MaxTokens = thinking.BudgetTokens + 4096
 		}
 	}
-	trimmedMessages, compaction := trimAnthropicCompactionMessages(msgs)
+	trimmedMessages, compaction := trimAnthropicCompactionMessages(msgs, params.Instructions)
 	var searchTool *ai.ToolDefinition
 	for _, tool := range params.Tools {
 		if tool.ToolKind == ai.ToolPartKindToolSearch {
@@ -2055,7 +2064,10 @@ func anthropicToolSearchResult(
 	return names, message, nil
 }
 
-func trimAnthropicCompactionMessages(messages []ai.ModelMessage) ([]ai.ModelMessage, bool) {
+// trimAnthropicCompactionMessages drops the history before the latest compaction block, and
+// restates instructions after it: the block carries the instructions in force when it was made,
+// which would otherwise override ones changed since.
+func trimAnthropicCompactionMessages(messages []ai.ModelMessage, instructions string) ([]ai.ModelMessage, bool) {
 	for messageIndex := len(messages) - 1; messageIndex >= 0; messageIndex-- {
 		response, ok := messages[messageIndex].(ai.ModelResponse)
 		if !ok {
@@ -2069,7 +2081,7 @@ func trimAnthropicCompactionMessages(messages []ai.ModelMessage) ([]ai.ModelMess
 			response.Parts = slices.Clone(response.Parts[partIndex:])
 			trimmed := make([]ai.ModelMessage, 1, len(messages)-messageIndex)
 			trimmed[0] = response
-			return append(trimmed, messages[messageIndex+1:]...), true
+			return append(trimmed, compaction.RestateInstructions(messages[messageIndex+1:], instructions)...), true
 		}
 	}
 	return messages, false
@@ -2079,7 +2091,17 @@ func convertResponse(
 	m ai.ModelResponse, deferredNames map[string]struct{}, advisorActive, carryThinking bool,
 ) ([]messageParam, error) {
 	var blocks, carried []contentBlock
+	// Anthropic rejects signed thinking blocks that leaving out advisor blocks puts side by side, but
+	// accepts leaving out the later ones.
+	advisorGap, sent := false, 0
 	for _, part := range m.Parts {
+		if len(blocks) > sent {
+			advisorGap, sent = false, len(blocks)
+		}
+		if !advisorActive && isAnthropicAdvisorPart(part) {
+			advisorGap = true
+			continue
+		}
 		switch p := part.(type) {
 		case ai.SpeechPart:
 			return nil, ai.ErrUnpreparedSpeech
@@ -2087,14 +2109,16 @@ func convertResponse(
 			blocks = append(blocks, contentBlock{Type: "text", Text: p.Content})
 		case ai.CompactionPart:
 			if p.ProviderName == "anthropic" && p.HasContent() {
-				encryptedContent, _ := p.ProviderDetails["encrypted_content"].(string)
 				blocks = append(blocks, contentBlock{
-					Type: "compaction", Content: p.Content, EncryptedContent: encryptedContent,
+					Type: "compaction", Content: p.Content, EncryptedContent: p.Encrypted(),
 				})
 			}
 		case ai.ThinkingPart:
 			switch {
 			case p.Signature != "" && (p.ProviderName == "" || p.ProviderName == "anthropic"):
+				if advisorGap && len(blocks) > 0 && blocks[len(blocks)-1].Type == "thinking" {
+					continue
+				}
 				blocks = append(blocks, contentBlock{Type: "thinking", Thinking: &p.Content, Signature: p.Signature})
 			case p.Content == "":
 			case carryThinking:
@@ -2112,9 +2136,6 @@ func convertResponse(
 				continue
 			}
 			if p.ToolKind == ai.ToolPartKindAdvisor {
-				if !advisorActive {
-					continue
-				}
 				input := slices.Clone(p.Args)
 				if len(input) == 0 {
 					input = json.RawMessage(`{}`)
@@ -2209,9 +2230,6 @@ func convertResponse(
 				continue
 			}
 			if p.ToolKind == ai.ToolPartKindAdvisor {
-				if !advisorActive {
-					continue
-				}
 				if _, ok := p.Content.(map[string]any); !ok {
 					continue
 				}
@@ -2282,6 +2300,16 @@ func convertResponse(
 		return messages, nil
 	}
 	return []messageParam{{Role: "assistant", Content: blocks}}, nil
+}
+
+func isAnthropicAdvisorPart(part ai.ResponsePart) bool {
+	switch p := part.(type) {
+	case ai.NativeToolCallPart:
+		return p.ProviderName == "anthropic" && p.ToolKind == ai.ToolPartKindAdvisor
+	case ai.NativeToolReturnPart:
+		return p.ProviderName == "anthropic" && p.ToolKind == ai.ToolPartKindAdvisor
+	}
+	return false
 }
 
 func anthropicToolSearchReplayInput(
@@ -2545,12 +2573,8 @@ func parseResponse(ctx context.Context, data []byte, reportInferenceGeo bool) (*
 			}
 			resp.Parts = append(resp.Parts, ai.TextPart{Content: block.Text, ProviderDetails: details})
 		case "compaction":
-			var details map[string]any
-			if block.EncryptedContent != "" {
-				details = map[string]any{"encrypted_content": block.EncryptedContent}
-			}
 			resp.Parts = append(resp.Parts, ai.CompactionPart{
-				Content: rawJSONString(block.Content), ProviderName: "anthropic", ProviderDetails: details,
+				Content: rawJSONString(block.Content), EncryptedContent: block.EncryptedContent, ProviderName: "anthropic",
 			})
 		case "thinking":
 			resp.Parts = append(resp.Parts, ai.ThinkingPart{

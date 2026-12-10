@@ -72,8 +72,8 @@ func (transformer *eventTransformer) emit(yield func(Event, error) bool, event a
 			transformer.startReasoning(yield, part)
 		case ai.CompactionPart:
 			transformer.activitySnapshot(yield, "pydantic_ai_compaction", map[string]any{
-				"content": part.Content, "id": part.ID, "provider_name": part.ProviderName,
-				"provider_details": cloneMap(part.ProviderDetails),
+				"content": part.Content, "id": part.ID, "kind": string(part.ResolvedKind()),
+				"provider_name": part.ProviderName, "provider_details": part.WireProviderDetails(),
 			})
 		case ai.FilePart:
 			if transformer.preserveFileData {

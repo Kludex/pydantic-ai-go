@@ -96,9 +96,12 @@ func compactionPart(data map[string]any) (ai.CompactionPart, bool) {
 	if content == "" && id == "" && providerName == "" && len(providerDetails) == 0 {
 		return ai.CompactionPart{}, false
 	}
-	return ai.CompactionPart{
-		Content: content, ID: id, ProviderName: providerName, ProviderDetails: providerDetails,
-	}, true
+	kind, _ := data["kind"].(string)
+	part := ai.CompactionPart{
+		Content: content, ID: id, Kind: ai.CompactionKind(kind), ProviderName: providerName, ProviderDetails: providerDetails,
+	}
+	part.EncryptedContent, part.Kind = part.Encrypted(), part.ResolvedKind()
+	return part, true
 }
 
 func compactionData(part ai.CompactionPart) map[string]any {
@@ -112,9 +115,10 @@ func compactionData(part ai.CompactionPart) map[string]any {
 	if part.ProviderName != "" {
 		data["provider_name"] = part.ProviderName
 	}
-	if len(part.ProviderDetails) > 0 {
-		data["provider_details"] = part.ProviderDetails
+	if details := part.WireProviderDetails(); details != nil {
+		data["provider_details"] = details
 	}
+	data["kind"] = string(part.ResolvedKind())
 	return data
 }
 

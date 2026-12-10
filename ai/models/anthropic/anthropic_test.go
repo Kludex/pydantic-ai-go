@@ -1724,6 +1724,10 @@ func TestAnthropicCompactionRoundTripTrimsHistory(t *testing.T) {
 	wireMessages := body["messages"].([]any)
 	contextManagement := body["context_management"].(map[string]any)
 	edits := contextManagement["edits"].([]any)
+	tail := wireMessages[1].(map[string]any)["content"].([]any)
+	if len(tail) != 2 || tail[0].(map[string]any)["text"] != "keep tail" || tail[1].(map[string]any)["text"] != "standing" {
+		t.Fatalf("instructions were not restated after the compaction: %+v", tail)
+	}
 	if len(wireMessages) != 2 || body["system"] != "standing" || len(edits) != 1 ||
 		edits[0].(map[string]any)["type"] != "compact_20260112" ||
 		!strings.Contains(beta, "compact-2026-01-12") {
@@ -1738,7 +1742,7 @@ func TestAnthropicCompactionRoundTripTrimsHistory(t *testing.T) {
 	}
 	compaction, ok := response.Parts[0].(ai.CompactionPart)
 	if !ok || compaction.Content != "New summary." || compaction.ProviderName != "anthropic" ||
-		compaction.ProviderDetails["encrypted_content"] != "new-encrypted" || response.Text() != "done" {
+		compaction.EncryptedContent != "new-encrypted" || compaction.ProviderDetails != nil || response.Text() != "done" {
 		t.Fatalf("unexpected Anthropic compaction response: %+v", response.Parts)
 	}
 }
@@ -2147,6 +2151,43 @@ func TestAnthropicAdaptiveThinkingProfiles(t *testing.T) {
 	}
 	if thinking := body["thinking"].(map[string]any); thinking["type"] != "enabled" || thinking["budget_tokens"] != float64(2048) {
 		t.Fatalf("explicit budget did not retain extended thinking: %#v", body)
+	}
+
+	fitted := newNamedServer(t, "claude-haiku-4-5", func(response http.ResponseWriter, request *http.Request) {
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		_, _ = response.Write([]byte(`{"content":[{"type":"text","text":"done"}]}`))
+	})
+	for _, test := range []struct {
+		name      string
+		maxTokens int
+		budget    *int
+		headers   map[string]string
+		want      float64
+	}{
+		{name: "lowered", maxTokens: 8000, want: 3904},
+		{name: "at the minimum", maxTokens: 2000, want: 1024},
+		{name: "below the minimum", maxTokens: 1024, want: 10000},
+		{name: "already fits", maxTokens: 12000, want: 10000},
+		{name: "explicit budget", maxTokens: 8000, budget: &budget, want: 2048},
+		{
+			name: "interleaved thinking", maxTokens: 8000, want: 10000,
+			headers: map[string]string{"anthropic-beta": "interleaved-thinking-2025-05-14"},
+		},
+	} {
+		t.Run("budget fits max tokens/"+test.name, func(t *testing.T) {
+			maxTokens := test.maxTokens
+			if _, err := fitted.Request(t.Context(), nil, ai.ModelRequestParams{Settings: ai.ModelSettings{
+				MaxTokens: maxTokens, ExtraHeaders: test.headers,
+				Thinking: &ai.ThinkingSettings{Level: ai.ThinkingLevelMedium, TokenBudget: test.budget},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			if got := body["thinking"].(map[string]any)["budget_tokens"]; got != test.want || body["max_tokens"] != float64(maxTokens) {
+				t.Fatalf("budget_tokens = %v, want %v: %#v", got, test.want, body)
+			}
+		})
 	}
 
 	outputTool := &ai.ToolDefinition{Name: "final", Schema: map[string]any{"type": "object"}}
@@ -2903,6 +2944,32 @@ func TestAnthropicAdvisorTool(t *testing.T) {
 		if block["name"] == "advisor" || block["type"] == "advisor_tool_result" {
 			t.Fatalf("inactive advisor history was replayed: %#v", block)
 		}
+	}
+
+	thinking := func(content string) ai.ThinkingPart {
+		return ai.ThinkingPart{Content: content, Signature: "sig-" + content, ProviderName: "anthropic"}
+	}
+	advisorCall := ai.NativeToolCallPart{
+		ToolName: "advisor", ToolCallID: "a", ToolKind: ai.ToolPartKindAdvisor, ProviderName: "anthropic",
+	}
+	advisorResult := ai.NativeToolReturnPart{
+		ToolName: "advisor", ToolCallID: "a", ToolKind: ai.ToolPartKindAdvisor, ProviderName: "anthropic",
+		Content: map[string]any{"type": "advisor_result", "text": "Use four."},
+	}
+	joined := ai.ModelResponse{Parts: []ai.ResponsePart{
+		thinking("one"), thinking("two"), advisorCall, advisorResult, thinking("three"), thinking("four"),
+		ai.TextPart{Content: "done"}, advisorCall, thinking("five"),
+	}}
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{joined}, ai.ModelRequestParams{}); err != nil {
+		t.Fatal(err)
+	}
+	var sent []string
+	for _, block := range bodies[3]["messages"].([]any)[0].(map[string]any)["content"].([]any) {
+		block := block.(map[string]any)
+		sent = append(sent, fmt.Sprint(block["type"], ":", block["thinking"], block["text"]))
+	}
+	if want := []string{"thinking:one<nil>", "thinking:two<nil>", "text:<nil>done", "thinking:five<nil>"}; !slices.Equal(sent, want) {
+		t.Fatalf("replayed blocks = %q, want %q", sent, want)
 	}
 }
 

@@ -9,13 +9,13 @@ import (
 	"strings"
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
+	"github.com/Kludex/pydantic-ai-go/ai/internal/compaction"
 )
 
-func trimOpenAICompactionMessages(messages []ai.ModelMessage, providerNames ...string) []ai.ModelMessage {
-	providerName := "openai"
-	if len(providerNames) > 0 {
-		providerName = providerNames[0]
-	}
+// trimOpenAICompactionMessages drops the history before the latest compaction item this provider
+// sends, and restates instructions after it: the item carries the instructions in force when it
+// was made, which would otherwise override ones changed since.
+func trimOpenAICompactionMessages(messages []ai.ModelMessage, providerName, instructions string) []ai.ModelMessage {
 	for messageIndex := len(messages) - 1; messageIndex >= 0; messageIndex-- {
 		response, ok := messages[messageIndex].(ai.ModelResponse)
 		if !ok {
@@ -26,8 +26,7 @@ func trimOpenAICompactionMessages(messages []ai.ModelMessage, providerNames ...s
 			if !ok || part.ProviderName != providerName {
 				continue
 			}
-			encryptedContent, _ := part.ProviderDetails["encrypted_content"].(string)
-			if encryptedContent == "" {
+			if part.Encrypted() == "" {
 				continue
 			}
 			response.Parts = slices.Clone(response.Parts[partIndex:])
@@ -51,7 +50,7 @@ func trimOpenAICompactionMessages(messages []ai.ModelMessage, providerNames ...s
 				}
 			}
 			trimmed = append(trimmed, response)
-			return append(trimmed, messages[messageIndex+1:]...)
+			return append(trimmed, compaction.RestateInstructions(messages[messageIndex+1:], instructions)...)
 		}
 	}
 	return messages
@@ -292,12 +291,11 @@ func (c *responsesMessageConverter) convertResponse(message ai.ModelResponse) ([
 			if part.ProviderName != c.providerName {
 				continue
 			}
-			encryptedContent, _ := part.ProviderDetails["encrypted_content"].(string)
-			if encryptedContent == "" {
+			if part.Encrypted() == "" {
 				continue
 			}
 			out = append(out, responsesInput{
-				Type: "compaction", ID: part.ID, EncryptedContent: encryptedContent,
+				Type: "compaction", ID: part.ID, EncryptedContent: part.Encrypted(),
 			})
 		case ai.ThinkingPart:
 			if part.ProviderName != "" && part.ProviderName != c.providerName {

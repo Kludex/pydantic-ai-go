@@ -43,12 +43,6 @@ func (p *accumulatedPart) responsePart() ResponsePart {
 			ProviderName: p.providerName, ProviderDetails: cloneSchemaMap(p.providerDetails),
 		}
 	}
-	if p.kind == ResponsePartKindCompaction {
-		return CompactionPart{
-			Content: p.text, ID: p.responseID,
-			ProviderName: p.providerName, ProviderDetails: cloneSchemaMap(p.providerDetails),
-		}
-	}
 	if p.kind == ResponsePartKindNativeToolCall {
 		return NativeToolCallPart{
 			ToolName: p.toolName, Args: json.RawMessage(p.toolArgs), ToolCallID: p.toolCallID,
@@ -297,10 +291,7 @@ func accumulate(
 				}
 			}
 			part := newPart(event.PartID, ResponsePartKindCompaction)
-			part.text = event.Content
-			part.responseID = event.ID
-			part.providerName = event.ProviderName
-			part.providerDetails = cloneSchemaMap(event.ProviderDetails)
+			part.complete = event.part()
 			if err := startPart(part); err != nil {
 				return partialResponse(), err
 			}

@@ -402,13 +402,9 @@ func (m *Model) emitContentBlockStart(
 	case "text":
 		return event.ContentBlock.Text == "" || yield(ai.TextDeltaEvent{PartID: partID, Delta: event.ContentBlock.Text}, nil)
 	case "compaction":
-		var details map[string]any
-		if event.ContentBlock.EncryptedContent != "" {
-			details = map[string]any{"encrypted_content": event.ContentBlock.EncryptedContent}
-		}
 		return yield(ai.CompactionEvent{
 			PartID: partID, Content: rawJSONString(event.ContentBlock.Content),
-			ProviderName: "anthropic", ProviderDetails: details,
+			EncryptedContent: event.ContentBlock.EncryptedContent, ProviderName: "anthropic",
 		}, nil)
 	case "thinking":
 		return event.ContentBlock.Thinking == "" && event.ContentBlock.Signature == "" ||

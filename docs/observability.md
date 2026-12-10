@@ -328,4 +328,6 @@ Version 5 is the default. It matches the current upstream default. Pass `WithIns
 
 Versions 2 through 6 are supported for compatibility. Versions 2 and 3 retain the older multimodal message shape. Version 2 also uses the legacy `agent run`, `running tool`, `running output function`, `tool_arguments`, and `tool_response` names.
 
+Usage attributes include `gen_ai.usage.reasoning.output_tokens` when a response reports `Usage.ReasoningTokens`. They are part of `gen_ai.usage.output_tokens`, not in addition to it. `gen_ai.usage.details.reasoning_tokens` stays for existing queries.
+
 Run spans use `gen_ai.aggregated_usage.*` by default. This prevents observability backends from adding cumulative run usage to child request usage. Pass `WithInstrumentationAggregatedUsageAttributeNames(false)` when an existing dashboard requires `gen_ai.usage.*` names.

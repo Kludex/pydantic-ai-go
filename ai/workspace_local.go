@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // LocalWorkspaceBackend uses host files and subprocesses. It is not a sandbox:
@@ -297,4 +298,149 @@ func localFileEntry(name string, info fs.FileInfo) FileEntry {
 		entry.Size = &size
 	}
 	return entry
+}
+
+// Move renames atomically within one filesystem, replacing a file or symlink at dst rather
+// than writing through it. Across filesystems it copies as Copy does, then removes src.
+func (b *LocalWorkspaceBackend) Move(ctx context.Context, src, dst string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.transferPaths(ctx, src, dst); err != nil {
+		return err
+	}
+	err := os.Rename(src, dst)
+	if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	// shortcut: the copy gets this process's group and no POSIX ACL; keep the source's when
+	// workspaces span filesystems with shared groups.
+	if err := replaceWithCopy(src, dst); err != nil {
+		return err
+	}
+	return os.RemoveAll(src)
+}
+
+// Copy copies beside dst and renames the copy into place, so dst changes at once. Symlinks
+// are copied as symlinks. Only data, mode and timestamps are copied: no extended attributes
+// and, as with cp, no setuid, setgid, or file sticky bits.
+func (b *LocalWorkspaceBackend) Copy(ctx context.Context, src, dst string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.transferPaths(ctx, src, dst); err != nil {
+		return err
+	}
+	return replaceWithCopy(src, dst)
+}
+
+func (b *LocalWorkspaceBackend) transferPaths(ctx context.Context, src, dst string) error {
+	if err := b.filePath(ctx, src); err != nil {
+		return err
+	}
+	if err := b.filePath(ctx, dst); err != nil {
+		return err
+	}
+	return os.MkdirAll(filepath.Dir(dst), 0o755)
+}
+
+func replaceWithCopy(src, dst string) (err error) {
+	// Reading a device or FIFO may never end, so the copy refuses them as ReadBytes does.
+	err = filepath.WalkDir(src, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.Type().IsRegular() && !entry.IsDir() && entry.Type()&fs.ModeSymlink == 0 {
+			return &fs.PathError{Op: "copy", Path: name, Err: fmt.Errorf("not a regular file")}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	// A fresh 0700 directory, so no one else can open the copy before its mode is set.
+	staging, err := os.MkdirTemp(filepath.Dir(dst), ".pydantic-ai-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(staging)) }()
+	temporary := filepath.Join(staging, "payload")
+	info, err := copyLocalEntry(src, temporary, false)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(temporary, dst); err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return nil
+	}
+	// A directory takes its mode once renamed: moving a read-only one into place is refused.
+	return setLocalMode(dst, info)
+}
+
+// copyLocalEntry copies src to dst with only its data, mode and timestamps, and a symlink as a
+// symlink. A directory gets its mode only when setDirMode is set.
+func copyLocalEntry(src, dst string, setDirMode bool) (fs.FileInfo, error) {
+	info, err := os.Lstat(src)
+	if err != nil { // pragma: no cover - the walk before the copy has already read src.
+		return nil, err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		target, err := os.Readlink(src)
+		if err != nil { // pragma: no cover - requires an external symlink replacement between lstat and readlink.
+			return nil, err
+		}
+		return info, os.Symlink(target, dst)
+	}
+	if !info.IsDir() {
+		if err := copyLocalFile(src, dst); err != nil {
+			return nil, err
+		}
+		return info, setLocalMode(dst, info)
+	}
+	if err := os.Mkdir(dst, 0o700); err != nil { // pragma: no cover - dst is new inside a fresh 0700 staging directory.
+		return nil, err
+	}
+	children, err := os.ReadDir(src)
+	if err != nil { // pragma: no cover - the walk before the copy has already read the directory.
+		return nil, err
+	}
+	for _, child := range children {
+		if _, err := copyLocalEntry(filepath.Join(src, child.Name()), filepath.Join(dst, child.Name()), true); err != nil {
+			return nil, err
+		}
+	}
+	if !setDirMode {
+		return info, nil
+	}
+	// After the entries, so a read-only directory can still be filled and keeps the source's times.
+	return info, setLocalMode(dst, info)
+}
+
+// setLocalMode applies info's permissions and modification time. As with cp, setuid and setgid
+// are cleared, and a file's sticky bit: the copy belongs to this process.
+func setLocalMode(name string, info fs.FileInfo) error {
+	mode := info.Mode() & (fs.ModePerm | os.ModeSticky)
+	if !info.IsDir() {
+		mode &^= os.ModeSticky
+	}
+	if err := os.Chmod(name, mode); err != nil { // pragma: no cover - requires the copy to vanish or change owner after creation.
+		return err
+	}
+	// shortcut: the access time is set to the modification time; read it per platform if callers need atime.
+	return os.Chtimes(name, info.ModTime(), info.ModTime())
+}
+
+func copyLocalFile(src, dst string) (err error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, in.Close()) }()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil { // pragma: no cover - dst is new inside a fresh 0700 staging directory.
+		return err
+	}
+	defer func() { err = errors.Join(err, out.Close()) }()
+	_, err = io.Copy(out, in)
+	return err
 }

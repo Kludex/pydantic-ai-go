@@ -479,6 +479,9 @@ func compactionActivityPart(content map[string]any) (ai.CompactionPart, bool) {
 	if part.ProviderName == "" && (part.ID != "" || len(part.ProviderDetails) > 0) {
 		return ai.CompactionPart{}, false
 	}
+	kind, _ := content["kind"].(string)
+	part.Kind = ai.CompactionKind(kind)
+	part.EncryptedContent, part.Kind = part.Encrypted(), part.ResolvedKind()
 	return part, part.Content != "" || part.ID != "" || part.ProviderName != "" || len(part.ProviderDetails) > 0
 }
 

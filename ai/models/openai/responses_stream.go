@@ -319,7 +319,7 @@ func (m *ResponsesModel) responsesEventStream(
 						emittedParts = true
 						if !yield(ai.CompactionEvent{
 							PartID: "item:" + event.Item.ID, ID: event.Item.ID, ProviderName: m.providerName,
-							ProviderDetails: map[string]any{"encrypted_content": event.Item.EncryptedContent},
+							EncryptedContent: event.Item.EncryptedContent,
 						}, nil) {
 							return
 						}

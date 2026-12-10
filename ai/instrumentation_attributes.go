@@ -74,6 +74,9 @@ func usageTelemetryAttributes(usage Usage, prefix string) []attribute.KeyValue {
 	if usage.OutputTokens != 0 {
 		attributes = append(attributes, attribute.Int(prefix+"output_tokens", usage.OutputTokens))
 	}
+	if usage.ReasoningTokens != 0 {
+		attributes = append(attributes, attribute.Int(prefix+"reasoning.output_tokens", usage.ReasoningTokens))
+	}
 	if usage.CacheWriteTokens != 0 {
 		attributes = append(attributes, attribute.Int(prefix+"cache_creation.input_tokens", usage.CacheWriteTokens))
 	}

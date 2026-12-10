@@ -294,7 +294,7 @@ func (m *ResponsesModel) CompactMessages(
 	if !ok {
 		return nil, fmt.Errorf("openai: last compaction response item has type %T", compacted.Parts[len(compacted.Parts)-1])
 	}
-	part.ProviderDetails[ai.StandingPromptPlantedKey] = true
+	part.ProviderDetails = map[string]any{ai.StandingPromptPlantedKey: true}
 	compacted.Parts[len(compacted.Parts)-1] = part
 	setResponsesProvider(compacted, m.providerName, m.baseURL)
 	return compacted, nil
@@ -946,7 +946,7 @@ func (m *ResponsesModel) buildResponsesPayload(
 		storeDisabled:             params.Settings.ExtraBody["store"] == false,
 		systemRole:                systemRole,
 	}
-	for _, msg := range trimOpenAICompactionMessages(msgs, m.providerName) {
+	for _, msg := range trimOpenAICompactionMessages(msgs, m.providerName, params.Instructions) {
 		items, err := converter.convert(msg)
 		if err != nil {
 			return nil, err
@@ -1550,8 +1550,7 @@ func modelResponseFromResponses(rr responsesResponse, includeRawAnnotations bool
 		case "compaction":
 			if item.EncryptedContent != "" {
 				resp.Parts = append(resp.Parts, ai.CompactionPart{
-					ID: item.ID, ProviderName: "openai",
-					ProviderDetails: map[string]any{"encrypted_content": item.EncryptedContent},
+					ID: item.ID, EncryptedContent: item.EncryptedContent, ProviderName: "openai",
 				})
 				if resp.ProviderDetails == nil {
 					resp.ProviderDetails = map[string]any{}

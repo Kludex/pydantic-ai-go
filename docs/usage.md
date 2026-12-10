@@ -46,6 +46,8 @@ func main() {
 
 Token and cost limits are checked after each response by default. The provider has already processed that request when a post-response limit fails. Tokens and cost from responses rejected by `FallbackModel` still count, even though their content does not enter history.
 
+`OutputTokenLimit` is also checked before each request. A response's output is unknown until it arrives, so the response that crosses the limit is kept. Output usage the run already carries over the limit, from earlier turns of a `Conversation` or from a delegated agent sharing the run's usage, stops the run before the next request is sent. To keep a conversation going after earlier turns used up the budget, raise the limit or set it per run with `WithRunUsageLimits`.
+
 ## Count before generation
 
 Set `CountTokensBeforeRequest` to call the selected model's token-counting endpoint before generation. This prevents an oversized request from being sent.

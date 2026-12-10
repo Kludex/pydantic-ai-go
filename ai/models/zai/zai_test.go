@@ -355,6 +355,50 @@ func TestZAISettingsValidationAndProvider(t *testing.T) {
 
 func boolPointer(value bool) *bool { return &value }
 
+func TestZAIStreamsToolArguments(t *testing.T) {
+	tool := ai.ToolDefinition{Name: "lookup", Schema: map[string]any{"type": "object"}}
+	for _, test := range []struct {
+		name     string
+		model    string
+		params   ai.ModelRequestParams
+		provider bool
+		want     any
+	}{
+		{name: "function tool", model: "glm-5.3", params: ai.ModelRequestParams{Tools: []ai.ToolDefinition{tool}}, want: true},
+		{name: "output tool", model: "GLM-4.6", params: ai.ModelRequestParams{OutputTool: &tool}, want: true},
+		{name: "no tools", model: "glm-5.3"},
+		{name: "unlisted model", model: "glm-4.7-flash", params: ai.ModelRequestParams{Tools: []ai.ToolDefinition{tool}}},
+		{name: "gateway", model: "glm-5.3", params: ai.ModelRequestParams{Tools: []ai.ToolDefinition{tool}}, provider: true},
+		{
+			name: "explicit", model: "glm-5.3", want: false, params: ai.ModelRequestParams{
+				Tools: []ai.ToolDefinition{tool}, Settings: ai.ModelSettings{ExtraBody: map[string]any{"tool_stream": false}},
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := newResponseServer(t, "data: [DONE]\n\n")
+			defer server.Close()
+			option := zai.WithBaseURL(server.URL)
+			if test.provider {
+				option = zai.WithProvider(openai.ProviderConfig{Name: "gateway", BaseURL: server.URL, APIKey: "key"})
+			}
+			model := zai.NewModel(test.model, option, zai.WithAPIKey("key"))
+			events, err := model.StreamRequest(t.Context(), nil, test.params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, err := range events {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := server.bodies[0]["tool_stream"]; got != test.want {
+				t.Fatalf("tool_stream = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 func aiThinking(level ai.ThinkingLevel) *ai.ThinkingSettings {
 	return &ai.ThinkingSettings{Level: level}
 }

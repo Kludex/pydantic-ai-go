@@ -404,7 +404,7 @@ Set `META_API_KEY`. The `meta:` inference prefix resolves to `meta.NewModel`.
 
 Muse models always reason. Meta rejects effort `none`, so `ThinkingLevelDisabled` is ignored and the endpoint default applies. Muse accepts `temperature` and `top_p` while reasoning, so they are sent as configured.
 
-Meta only accepts `tool_choice: "auto"`. An output tool falls back to automatic tool choice instead of being forced. Muse supports `ai.WebSearchTool` and no other native tool.
+Meta only accepts `tool_choice: "auto"`. An output tool falls back to automatic tool choice instead of being forced. Muse supports `ai.WebSearchTool` and no other native tool. Muse Ember models, such as `muse-ember-1.1`, get the same Muse behavior.
 
 Use `meta.WithBaseURL` or `meta.WithProvider` for a compatible gateway. A caller-provided HTTP client remains caller-owned.
 
@@ -1081,7 +1081,9 @@ GLM 5.3 returns nested tool arguments as JSON strings when a field's schema is a
 
 The model normalizes the `sensitive`, `model_context_window_exceeded`, and `network_error` finish reasons.
 
-Use `zai.WithProvider` for a gateway. The configured name becomes the persisted provider identity. Z.AI reasoning and finish-reason behavior stays enabled.
+Streamed requests with tools to GLM 4.6, 4.7, 5, 5.1, 5.2, 5.3, and 5.4 send `tool_stream: true`, so tool call arguments, output tools' included, arrive as they are generated. A `tool_stream` you set in `ExtraBody` wins.
+
+Use `zai.WithProvider` for a gateway. The configured name becomes the persisted provider identity. Z.AI reasoning and finish-reason behavior stays enabled. Gateways do not accept `tool_stream`, so it is never sent through one.
 
 ## Azure OpenAI and Azure AI Foundry
 
@@ -1206,7 +1208,7 @@ func main() {
 }
 ```
 
-Claude Haiku 5.5, Sonnet 4.6+, Opus 4.6+, Fable 5 and 5.1, and Mythos 5 and 5.1 use adaptive thinking. Older models receive a token budget. Portable thinking levels select provider effort automatically, while `anthropic.Settings.Effort` provides an explicit override. Unsupported budgets and effort levels fail before transport. Sampling settings rejected by the selected model are omitted.
+Claude Haiku 5.5, Sonnet 4.6+, Opus 4.6+, Fable 5 and 5.1, and Mythos 5 and 5.1 use adaptive thinking. Older models receive a token budget. The Claude API rejects a `MaxTokens` at or below that budget, so a budget picked from a thinking level is lowered to `MaxTokens - 4096`, at least 1024. An explicit `TokenBudget`, a `MaxTokens` of 1024 or less, the `interleaved-thinking-2025-05-14` beta, and legacy Bedrock leave it unchanged. Portable thinking levels select provider effort automatically, while `anthropic.Settings.Effort` provides an explicit override. Unsupported budgets and effort levels fail before transport. Sampling settings rejected by the selected model are omitted.
 
 Claude Opus 5.5 cannot disable thinking. `ThinkingLevelDisabled` omits the `thinking` field and preserves an explicit effort, so Anthropic uses adaptive thinking. Lower the effort when you need a faster response.
 

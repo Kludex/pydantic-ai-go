@@ -659,6 +659,18 @@ func (ThinkingPart) responsePartKind() string { return "thinking" }
 // a window that already contained the run's standing prompt.
 const StandingPromptPlantedKey = "pydantic_ai_standing_prompt_planted"
 
+// CompactionKind says what a CompactionPart puts in place of the history it replaced.
+type CompactionKind string
+
+const (
+	// CompactionKindSummary is a readable summary in Content, possibly alongside EncryptedContent.
+	CompactionKindSummary CompactionKind = "summary"
+	// CompactionKindTruncation marks history dropped on purpose, with a note saying so in Content.
+	CompactionKindTruncation CompactionKind = "truncation"
+	// CompactionKindOpaque is only a provider's EncryptedContent, which only that provider can read.
+	CompactionKindOpaque CompactionKind = "opaque"
+)
+
 // CompactionPart summarizes history that a provider compacted. ProviderDetails
 // may contain opaque data required when sending the part back to that provider.
 type CompactionPart struct {
@@ -666,6 +678,14 @@ type CompactionPart struct {
 	Content string
 	// ID is the provider's compaction identity.
 	ID string
+	// EncryptedContent is the provider's opaque compacted history: an OpenAI Responses
+	// compaction item, or an Anthropic threshold compaction block. Serialized history also
+	// mirrors it in ProviderDetails["encrypted_content"], where older histories kept it and
+	// from which it is read back when the field is empty.
+	EncryptedContent string
+	// Kind says what the part replaces history with. Empty is CompactionKindSummary, or
+	// CompactionKindOpaque for a part with only EncryptedContent.
+	Kind CompactionKind
 	// ProviderName identifies the provider that created the boundary.
 	ProviderName string
 	// ProviderDetails contains detached opaque state required for replay.
@@ -674,5 +694,38 @@ type CompactionPart struct {
 
 // HasContent reports whether the provider supplied a readable summary.
 func (part CompactionPart) HasContent() bool { return part.Content != "" }
+
+// Encrypted returns EncryptedContent, or the copy older histories kept in ProviderDetails.
+func (part CompactionPart) Encrypted() string {
+	if part.EncryptedContent != "" {
+		return part.EncryptedContent
+	}
+	legacy, _ := part.ProviderDetails["encrypted_content"].(string)
+	return legacy
+}
+
+// WireProviderDetails returns detached ProviderDetails holding a copy of the encrypted content
+// under "encrypted_content", where readers from before EncryptedContent was a field find it.
+func (part CompactionPart) WireProviderDetails() map[string]any {
+	details := cloneSchemaMap(part.ProviderDetails)
+	if encrypted := part.Encrypted(); encrypted != "" {
+		if details == nil {
+			details = map[string]any{}
+		}
+		details["encrypted_content"] = encrypted
+	}
+	return details
+}
+
+// ResolvedKind returns Kind, deriving CompactionKindOpaque for a part with only encrypted content.
+func (part CompactionPart) ResolvedKind() CompactionKind {
+	if part.Kind != "" && part.Kind != CompactionKindSummary {
+		return part.Kind
+	}
+	if part.Content == "" && part.Encrypted() != "" {
+		return CompactionKindOpaque
+	}
+	return CompactionKindSummary
+}
 
 func (CompactionPart) responsePartKind() string { return "compaction" }

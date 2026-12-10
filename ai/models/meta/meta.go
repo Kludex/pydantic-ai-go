@@ -166,5 +166,6 @@ func (model *Model) prepare(params ai.ModelRequestParams) (ai.ModelRequestParams
 
 func isMuse(name string) bool {
 	name = strings.ToLower(name)
-	return strings.HasPrefix(name, "muse-spark-") || strings.HasPrefix(name, "muse-wonder-")
+	return strings.HasPrefix(name, "muse-spark-") || strings.HasPrefix(name, "muse-wonder-") ||
+		strings.HasPrefix(name, "muse-ember-")
 }

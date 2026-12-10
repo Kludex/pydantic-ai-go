@@ -106,6 +106,10 @@ func main() {
 
 Anthropic requires a threshold of at least 50,000 tokens. Its default is 150,000 tokens.
 
+A provider's compaction carries the instructions in force when it was made. Each later request to that provider restates the current instructions after the first request that follows the compaction, so an instruction you changed since then is the latest one the model reads. The restatement is the same text on every one of those requests, so the prompt cache keeps it.
+
+A `CompactionPart` keeps the provider's opaque compacted history in `EncryptedContent`, and says what replaced the history in `Kind`: a readable `summary`, an `opaque` payload only that provider reads, or a `truncation` note you set for history you dropped. Serialized history also keeps the payload under `provider_details["encrypted_content"]`, where histories stored before the field read it, and `Encrypted()` reads either.
+
 ## Call a compaction endpoint directly
 
 ```go

@@ -207,7 +207,8 @@ func TestConversationUsageLimits(t *testing.T) {
 	}{
 		{"requests", ai.UsageLimits{RequestLimit: 2}, 0},
 		{"input", ai.UsageLimits{InputTokenLimit: 10}, 1},
-		{"output", ai.UsageLimits{OutputTokenLimit: 10}, 1},
+		{"output", ai.UsageLimits{OutputTokenLimit: 9}, 0},
+		{"output at the limit", ai.UsageLimits{OutputTokenLimit: 10}, 1},
 		{"total", ai.UsageLimits{TotalTokenLimit: 20}, 1},
 		{"cost", ai.UsageLimits{CostLimitUSD: &cost}, 1},
 		{"tools", ai.UsageLimits{ToolCallLimit: &toolLimit}, 1},

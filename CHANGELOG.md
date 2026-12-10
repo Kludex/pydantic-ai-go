@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ### Added
 
+- `Workspace.Move` and `Workspace.Copy` move and copy files and directory trees, through a backend's optional `ai.WorkspaceMove` and `ai.WorkspaceCopy`. `LocalWorkspaceBackend` moves with an atomic rename and copies beside the destination before renaming the copy into place.
+- `CompactionPart.EncryptedContent` holds the provider's opaque compacted history, and `CompactionPart.Kind` says whether the part is a `summary`, an `opaque` payload, or a `truncation`. `CompactionEvent` carries both. Serialized history keeps a copy under `provider_details["encrypted_content"]`, and `CompactionPart.Encrypted()` reads either.
+- Usage attributes include `gen_ai.usage.reasoning.output_tokens` from `Usage.ReasoningTokens`.
+- Z.AI streamed requests with tools to GLM 4.6 through 5.4 send `tool_stream: true`, so tool call arguments stream.
+- Meta Muse Ember models get the Muse behavior on `meta.NewModel` and `meta.NewChatModel`.
 - `ai.WithMaxToolConcurrency` caps how many tool calls, output tools included, run at once in each run, and `ai.WithToolConcurrencyGate` shares one limit across runs or agents.
 - `ai.WithInstrumentationMessageHistory(false)` records only the current request in each model request span's `gen_ai.input.messages`.
 - `openaicodex.StartDeviceLogin` and `openaicodex.WaitForDeviceAuthorization` sign in to OpenAI Codex with a device code, for a machine without a browser.
@@ -31,6 +36,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 
 ### Changed
 
+- `UsageLimits.OutputTokenLimit` is also checked before each request, so output usage a run carries over the limit stops it before the next request is sent.
+- Anthropic and OpenAI Responses restate the current instructions after the first request that follows a provider compaction, so an instruction changed since the compaction wins over the one it carries.
+- Anthropic lowers a thinking budget picked from a level to `MaxTokens - 4096`, at least 1024, when an explicit `MaxTokens` is at or below it on Claude models. The Claude API rejects such requests.
+- Anthropic leaves out a signed thinking block that leaving out inactive advisor blocks would put directly after another thinking block, which the API rejects.
+- Anthropic and OpenAI Responses compaction parts now carry their payload in `EncryptedContent` rather than `ProviderDetails["encrypted_content"]`. Read it with `CompactionPart.Encrypted()`, which also reads older histories.
 - `SanitizeMessages` drops client file URLs that a provider resolves with the application's credentials, such as Gemini Files API and Cloud Storage URLs and URLs without a scheme, unless `AllowUploadedFiles` is set.
 - File URL media types are inferred from the upstream PydanticAI table. It knows many more extensions, ignores `;` path parameters, and reads `.gz`-style suffixes as encodings. `.3gp` is now `audio/3gpp`, `.avi` is `video/vnd.avi`, and `.m4a` is `audio/mp4`; pass `MediaType` to keep the old values.
 - Output-tool and function-tool calls skipped after a final result are recorded with `ToolReturnOutcomeSkipped` instead of `ToolReturnOutcomeSuccess`.

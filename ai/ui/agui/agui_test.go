@@ -318,7 +318,7 @@ func TestPrepareTypedToolHistory(t *testing.T) {
 
 func TestPrepareActivities(t *testing.T) {
 	compaction := map[string]any{
-		"content": "summary", "id": "compact", "provider_name": "openai",
+		"content": "Dropped turns.", "id": "compact", "provider_name": "openai", "kind": "truncation",
 		"provider_details": map[string]any{"encrypted": "value"},
 	}
 	prompt, history, _, err := agui.PrepareInput(agui.RunAgentInput{Messages: []agui.Message{
@@ -341,7 +341,8 @@ func TestPrepareActivities(t *testing.T) {
 	part := history[0].(ai.ModelResponse).Parts[0].(ai.CompactionPart)
 	first := history[1].(ai.ModelRequest).Parts[0].(ai.ToolAvailabilityDeltaPart)
 	second := history[2].(ai.ModelRequest).Parts[0].(ai.ToolAvailabilityDeltaPart)
-	if part.Content != "summary" || part.ProviderDetails["encrypted"] != "value" ||
+	if part.Content != "Dropped turns." || part.ProviderDetails["encrypted"] != "value" ||
+		part.Kind != ai.CompactionKindTruncation ||
 		len(first.ToolsAdded) != 1 || first.ToolsAdded[0] != "search" || first.ToolCallID != "call" ||
 		len(second.ToolsAdded) != 1 || second.ToolsAdded[0] != "fetch" {
 		t.Fatalf("unexpected activity parts: %#v %#v %#v", part, first, second)

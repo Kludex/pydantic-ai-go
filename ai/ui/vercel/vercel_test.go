@@ -274,8 +274,8 @@ func TestPrepareInputDataParts(t *testing.T) {
 		Trigger: "submit-message", ID: "chat", Messages: []vercel.UIMessage{
 			{ID: "assistant", Role: "assistant", Parts: []vercel.UIMessagePart{
 				{Type: string(vercel.ChunkDataCompaction), Data: map[string]any{
-					"content": "summary", "id": "compact-1", "provider_name": "openai",
-					"provider_details": map[string]any{"encrypted": "value"},
+					"id": "compact-1", "provider_name": "openai",
+					"provider_details": map[string]any{"encrypted": "value", "encrypted_content": "opaque"},
 				}},
 				{Type: "data-custom", Data: map[string]any{"ignored": true}},
 			}},
@@ -295,8 +295,8 @@ func TestPrepareInputDataParts(t *testing.T) {
 		t.Fatalf("unexpected data input: prompt=%#v history=%#v", prompt, history)
 	}
 	compaction := history[0].(ai.ModelResponse).Parts[0].(ai.CompactionPart)
-	if compaction.Content != "summary" || compaction.ID != "compact-1" ||
-		compaction.ProviderDetails["encrypted"] != "value" {
+	if compaction.ID != "compact-1" || compaction.ProviderDetails["encrypted"] != "value" ||
+		compaction.EncryptedContent != "opaque" || compaction.Kind != ai.CompactionKindOpaque {
 		t.Fatalf("unexpected compaction: %#v", compaction)
 	}
 	delta := history[1].(ai.ModelRequest).Parts[0].(ai.ToolAvailabilityDeltaPart)

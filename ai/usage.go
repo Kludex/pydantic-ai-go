@@ -191,7 +191,9 @@ type UsageLimits struct {
 	RequestLimit int
 	// InputTokenLimit caps cumulative input tokens. Zero disables the limit.
 	InputTokenLimit int
-	// OutputTokenLimit caps cumulative output tokens. Zero disables the limit.
+	// OutputTokenLimit caps cumulative output tokens. Zero disables the limit. A response is kept
+	// when it crosses the limit, since its output is unknown until it arrives, but output usage
+	// already over the limit, such as a conversation's, refuses the next request before it is sent.
 	OutputTokenLimit int
 	// TotalTokenLimit caps cumulative input and output tokens. Zero disables the limit.
 	TotalTokenLimit int
@@ -210,6 +212,12 @@ func (l UsageLimits) checkBeforeRequest(u Usage) error {
 	if l.RequestLimit > 0 && u.Requests >= l.RequestLimit {
 		return fmt.Errorf(
 			"%w: the next request would exceed request limit %d", ErrUsageLimitExceeded, l.RequestLimit,
+		)
+	}
+	if l.OutputTokenLimit > 0 && u.OutputTokens > l.OutputTokenLimit {
+		return fmt.Errorf(
+			"%w: the next request would exceed output token limit %d (output tokens %d)",
+			ErrUsageLimitExceeded, l.OutputTokenLimit, u.OutputTokens,
 		)
 	}
 	return nil

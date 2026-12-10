@@ -2253,19 +2253,24 @@ func TestResponsesCompactionRoundTripTrimsHistory(t *testing.T) {
 		}},
 		ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "keep tail"}}},
 	}
-	response, err := model.Request(t.Context(), messages, ai.ModelRequestParams{AllowText: true})
+	response, err := model.Request(t.Context(), messages, ai.ModelRequestParams{
+		AllowText: true, Instructions: "Answer in Spanish.",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(input) != 4 || input[0]["role"] != "system" || input[0]["content"] != "standing" ||
+	if len(input) != 5 || input[0]["role"] != "system" || input[0]["content"] != "standing" ||
 		input[1]["type"] != "compaction" || input[1]["id"] != "cmp-old" ||
 		input[1]["encrypted_content"] != "old-encrypted" || input[2]["content"] != "keep after boundary" ||
-		input[3]["content"] != "keep tail" {
+		input[3]["content"] != "keep tail" || input[4]["role"] != "system" || input[4]["content"] != "Answer in Spanish." {
 		t.Fatalf("unexpected compacted Responses input: %+v", input)
+	}
+	if _, ok := messages[3].(ai.ModelRequest).Parts[0].(ai.UserPromptPart); !ok || len(messages[3].(ai.ModelRequest).Parts) != 1 {
+		t.Fatalf("restatement changed the caller's history: %+v", messages[3])
 	}
 	compaction, ok := response.Parts[0].(ai.CompactionPart)
 	if !ok || compaction.ID != "cmp-new" || compaction.ProviderName != "openai" ||
-		compaction.ProviderDetails["encrypted_content"] != "new-encrypted" ||
+		compaction.EncryptedContent != "new-encrypted" || compaction.ResolvedKind() != ai.CompactionKindOpaque ||
 		response.ProviderDetails["compaction"] != true || response.Text() != "done" {
 		t.Fatalf("unexpected Responses compaction: %+v", response.Parts)
 	}
@@ -2306,6 +2311,44 @@ func TestResponsesIgnoresInvalidCompactionBoundaries(t *testing.T) {
 				t.Fatalf("invalid compaction changed input: %+v", input)
 			}
 		})
+	}
+}
+
+func TestResponsesRestatesInstructionsAfterTheCompaction(t *testing.T) {
+	var input []map[string]any
+	model := newResponsesServer(t, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Input []map[string]any `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		input = body.Input
+		_, _ = w.Write([]byte(`{"id":"response","model":"gpt-5","status":"completed","output":[],"usage":{}}`))
+	})
+	messages := []ai.ModelMessage{ai.ModelResponse{Parts: []ai.ResponsePart{
+		ai.CompactionPart{ID: "cmp", EncryptedContent: "opaque", ProviderName: "openai"},
+	}}}
+	if _, err := model.Request(t.Context(), messages, ai.ModelRequestParams{
+		AllowText: true, Instructions: "Answer in Spanish.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(input) != 1 || input[0]["type"] != "compaction" {
+		t.Fatalf("a history with nothing after its compaction changed: %+v", input)
+	}
+
+	messages = append(messages,
+		ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "Bonjour."}}},
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "Which flight?"}}},
+	)
+	if _, err := model.Request(t.Context(), messages, ai.ModelRequestParams{
+		AllowText: true, Instructions: "Answer in Spanish.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(input) != 4 || input[2]["content"] != "Which flight?" || input[3]["content"] != "Answer in Spanish." {
+		t.Fatalf("instructions were not restated in the first request after the compaction: %+v", input)
 	}
 }
 

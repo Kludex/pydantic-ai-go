@@ -138,6 +138,9 @@ type wirePart struct {
 	Metadata        map[string]any    `json:"metadata,omitempty"`
 	ToolsAdded      []string          `json:"tools_added,omitempty"`
 	Added           []string          `json:"added,omitempty"`
+	// EncryptedContent and Kind are compaction fields.
+	EncryptedContent string         `json:"encrypted_content,omitempty"`
+	Kind             CompactionKind `json:"kind,omitempty"`
 }
 
 func marshalMessage(m ModelMessage) ([]byte, error) {
@@ -300,8 +303,8 @@ func marshalResponsePart(p ResponsePart) (wirePart, error) {
 			content = mustJSON(part.Content)
 		}
 		return wirePart{
-			PartKind: "compaction", Content: content, ID: part.ID,
-			ProviderName: part.ProviderName, ProviderDetails: part.ProviderDetails,
+			PartKind: "compaction", Content: content, ID: part.ID, EncryptedContent: part.Encrypted(),
+			Kind: part.ResolvedKind(), ProviderName: part.ProviderName, ProviderDetails: part.WireProviderDetails(),
 		}, nil
 	default:
 		return wirePart{}, fmt.Errorf("ai: unknown response part type %T", p)
@@ -528,10 +531,12 @@ func unmarshalResponsePart(wp wirePart) (ResponsePart, error) {
 			ProviderName: wp.ProviderName, ProviderDetails: wp.ProviderDetails,
 		}, nil
 	case "compaction":
-		return CompactionPart{
-			Content: stringContent(wp.Content), ID: wp.ID,
+		part := CompactionPart{
+			Content: stringContent(wp.Content), ID: wp.ID, EncryptedContent: wp.EncryptedContent, Kind: wp.Kind,
 			ProviderName: wp.ProviderName, ProviderDetails: wp.ProviderDetails,
-		}, nil
+		}
+		part.EncryptedContent, part.Kind = part.Encrypted(), part.ResolvedKind()
+		return part, nil
 	default:
 		return nil, fmt.Errorf("ai: unknown response part kind %q", wp.PartKind)
 	}

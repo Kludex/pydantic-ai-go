@@ -142,6 +142,40 @@ func TestUpstreamCompactionFixtureRoundTrips(t *testing.T) {
 	if decodedPart := decoded[0].(ai.ModelResponse).Parts[0].(ai.CompactionPart); decodedPart.HasContent() {
 		t.Fatalf("contentless compaction gained content: %+v", decodedPart)
 	}
+	if part.EncryptedContent != "opaque" || part.Kind != ai.CompactionKindSummary {
+		t.Fatalf("legacy encrypted content was not promoted: %+v", part)
+	}
+	if decodedPart := decoded[0].(ai.ModelResponse).Parts[0].(ai.CompactionPart); decodedPart.EncryptedContent != "data" ||
+		decodedPart.Kind != ai.CompactionKindOpaque {
+		t.Fatalf("legacy encrypted-only compaction is not opaque: %+v", decodedPart)
+	}
+
+	encoded, err = ai.MarshalMessages([]ai.ModelMessage{ai.ModelResponse{Parts: []ai.ResponsePart{
+		ai.CompactionPart{ID: "cmp", EncryptedContent: "field", ProviderName: "openai"},
+		ai.CompactionPart{Content: "Dropped turns 1-4.", Kind: ai.CompactionKindTruncation},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire []struct {
+		Parts []map[string]any `json:"parts"`
+	}
+	if err := json.Unmarshal(encoded, &wire); err != nil {
+		t.Fatal(err)
+	}
+	opaque, truncation := wire[0].Parts[0], wire[0].Parts[1]
+	if opaque["encrypted_content"] != "field" || opaque["kind"] != "opaque" ||
+		opaque["provider_details"].(map[string]any)["encrypted_content"] != "field" ||
+		truncation["kind"] != "truncation" || truncation["provider_details"] != nil {
+		t.Fatalf("unexpected compaction wire parts: %s", encoded)
+	}
+	decoded, err = ai.UnmarshalMessages(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind := decoded[0].(ai.ModelResponse).Parts[1].(ai.CompactionPart).Kind; kind != ai.CompactionKindTruncation {
+		t.Fatalf("truncation kind = %q", kind)
+	}
 }
 
 func TestCompactionStreamingLifecycle(t *testing.T) {

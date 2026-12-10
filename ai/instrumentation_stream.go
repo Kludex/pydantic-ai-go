@@ -53,10 +53,7 @@ func (accumulator *telemetryStreamAccumulator) observe(event ModelStreamEvent) {
 		part.providerDetails = mergeProviderDetails(part.providerDetails, event.ProviderDetails)
 	case CompactionEvent:
 		part := accumulator.part(event.PartID, ResponsePartKindCompaction)
-		part.text = event.Content
-		part.responseID = event.ID
-		part.providerName = event.ProviderName
-		part.providerDetails = cloneSchemaMap(event.ProviderDetails)
+		part.complete = event.part()
 	case ToolCallStartEvent:
 		kind := ResponsePartKindToolCall
 		if event.Native {

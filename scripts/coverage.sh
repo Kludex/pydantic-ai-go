@@ -11,6 +11,7 @@ packages=(
     ./ai/durable/dbos
     ./ai/durable/prefect
     ./ai/durable/temporal
+    ./ai/internal/compaction
     ./ai/internal/contextwindow
     ./ai/internal/download
     ./ai/internal/schema
@@ -101,6 +102,8 @@ for pkg in "${packages[@]}"; do
         go test ./ai/models/openaicodex ./ai/models/openaichatgpt -coverpkg="$pkg" -coverprofile="$profile" > /dev/null
     elif [ "$pkg" = "./ai/internal/settingwarnings" ]; then
         go test ./ai ./ai/mcp -coverpkg="$pkg" -coverprofile="$profile" > /dev/null
+    elif [ "$pkg" = "./ai/internal/compaction" ]; then
+        go test ./ai/models/anthropic ./ai/models/openai -coverpkg="$pkg" -coverprofile="$profile" > /dev/null
     elif [ "$pkg" = "./ai/internal/thinking" ]; then
         go test ./ai/models/anthropic ./ai/models/bedrock ./ai/models/deepseek ./ai/models/together ./ai/models/vllm \
             -coverpkg="$pkg" -coverprofile="$profile" > /dev/null

@@ -226,7 +226,7 @@ Secrets and read-only policy from the replaced configuration do not carry over.
 ## Filesystem and backend contracts
 
 You implement `WorkspaceBackend` with `Ref()` and `WorkingDir(context.Context)`.
-The agent discovers optional `WorkspaceCommands`, `WorkspaceFilesystem`, and `WorkspaceRealpath` interfaces.
+The agent discovers optional `WorkspaceCommands`, `WorkspaceFilesystem`, `WorkspaceRealpath`, `WorkspaceMove`, and `WorkspaceCopy` interfaces.
 A missing primitive returns `ErrWorkspaceUnsupported`.
 The Go API requires native filesystem operations; it does not synthesize filesystem shell scripts.
 
@@ -243,6 +243,15 @@ Local reads and writes refuse devices and FIFOs.
 `ListDir` returns sorted entries, including dangling symlinks with an unknown size.
 `Remove` unlinks a symlink itself and recursively deletes a directory.
 It refuses the workspace root and its ancestors.
+
+`Move` and `Copy` take the new path, never a directory to put the source in.
+A directory at the destination fails with `syscall.EISDIR`, and a file there when the source is a directory with `syscall.ENOTDIR`.
+They replace a file at the destination, create missing parents, and refuse the workspace root, its ancestors, and a directory moved or copied into itself.
+They use a backend's optional `WorkspaceMove` and `WorkspaceCopy`.
+The local backend moves with an atomic rename, and copies beside the destination before renaming the copy into place, so the destination changes at once.
+It keeps symlinks as symlinks and copies only data, mode, and modification time, clearing setuid and setgid bits as `cp` does.
+Without those interfaces, the facade copies through the file methods and then removes the source, which is not atomic.
+That fallback copies what a file symlink leads to, refuses a tree holding a directory symlink before writing anything, and removes the destination if a tree copy fails partway.
 
 Backends must synchronize lazy creation so concurrent first operations create at most one environment.
 They must set the reference as soon as creation succeeds, retain it on cancellation, and never change it.

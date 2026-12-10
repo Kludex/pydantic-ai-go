@@ -126,6 +126,10 @@ type CompactionEvent struct {
 	Content string
 	// ID is the provider's identity for the compaction boundary.
 	ID string
+	// EncryptedContent is the provider's opaque compacted history.
+	EncryptedContent string
+	// Kind says what the part replaces history with; see CompactionPart.Kind.
+	Kind CompactionKind
 	// ProviderName identifies the provider that produced the boundary.
 	ProviderName string
 	// ProviderDetails carries detached opaque compaction state.
@@ -133,6 +137,13 @@ type CompactionEvent struct {
 }
 
 func (CompactionEvent) modelStreamEventKind() string { return "compaction" }
+
+func (event CompactionEvent) part() CompactionPart {
+	return CompactionPart{
+		Content: event.Content, ID: event.ID, EncryptedContent: event.EncryptedContent, Kind: event.Kind,
+		ProviderName: event.ProviderName, ProviderDetails: cloneSchemaMap(event.ProviderDetails),
+	}
+}
 
 // ToolCallStartEvent begins a provider tool call.
 type ToolCallStartEvent struct {

@@ -243,6 +243,7 @@ func TestInstrumentationCapabilityUsageNamesAndLegacySpans(t *testing.T) {
 		"gen_ai.usage.details.cache_audio_read_tokens":    int64(1),
 		"gen_ai.usage.details.output_audio_tokens":        int64(2),
 		"gen_ai.usage.details.reasoning_tokens":           int64(3),
+		"gen_ai.usage.reasoning.output_tokens":            int64(3),
 		"gen_ai.usage.details.accepted_prediction_tokens": int64(1),
 		"gen_ai.usage.details.rejected_prediction_tokens": int64(2),
 		"gen_ai.usage.details.provider_detail":            int64(7),

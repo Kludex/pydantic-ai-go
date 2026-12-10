@@ -360,6 +360,7 @@ func TestTransformActivities(t *testing.T) {
 			}
 			if activities[0].ActivityType != "pydantic_ai_compaction" ||
 				activities[0].Content.(map[string]any)["content"] != "summary" ||
+				activities[0].Content.(map[string]any)["kind"] != "summary" ||
 				activities[1].ActivityType != "pydantic_ai_tool_availability_delta" ||
 				activities[1].Content.(map[string]any)["tool_call_id"] != "call" ||
 				activities[0].Replace == nil || !*activities[0].Replace {

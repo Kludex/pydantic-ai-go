@@ -747,7 +747,7 @@ func TestResponsesStreamEvents(t *testing.T) {
 	}
 	if text != "Hi" || thinking != "ABC" || start.ToolName != "work" || start.ToolCallID != "c1" ||
 		args != `{"x":1}` || compaction.PartID != "item:cmp" || compaction.ID != "cmp" ||
-		compaction.ProviderDetails["encrypted_content"] != "opaque" {
+		compaction.EncryptedContent != "opaque" {
 		t.Fatalf(
 			"unexpected events text=%q thinking=%q compaction=%+v start=%+v args=%q",
 			text, thinking, compaction, start, args,

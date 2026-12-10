@@ -152,6 +152,15 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `6a0ed55dd99a67d90fdf36a7ccf0f464e251974b` | `gemini-nano-banana-2.1` and `gemini-nano-banana-3` generate images with their thinking levels and geometry, and only Nano Banana 3 takes the 8K tier; Go has no tool, structured-output, or penalty profile flags to set for them |
 | `93c9ef5365d39ecc9e9a4d59e14dfb69fcd780fa` | GPT Image 2.5 and 2.6 Flare and Sunburst take GPT Image 2 geometry and are rejected as subagent models |
 | `32d8f94f160006fb92bfa68906d558feae14dc2e` | Google maps the `MALFORMED_RESPONSE`, `MISSING_THOUGHT_SIGNATURE`, `ESCALATION`, and `PUP_LIMITED_DISABLED` finish reasons; the SDK API-version pinning has no Go counterpart |
+| `959108abd3febbde7140abf07d9809a566f033f3` | Anthropic lowers a level-picked thinking budget to fit an explicit `MaxTokens` on Claude models on the direct API, unless the `interleaved-thinking-2025-05-14` beta is requested |
+| `cdb8f6509dc27c53fca02163a1812193d1f1eb19` | Anthropic leaves out a signed thinking block that leaving out inactive advisor history would put directly after another; Go has no `redacted_thinking` blocks |
+| `c91351ad84480c14933b48e2bb29fb6cbb2b8614` | `UsageLimits.OutputTokenLimit` refuses the next request when carried output usage is already over it |
+| `ce1390e0b1976e743ec785a3a0593fcdc4e97ef3` | Usage attributes include `gen_ai.usage.reasoning.output_tokens` from `Usage.ReasoningTokens` |
+| `7d29564256dd220b55c5a3f1fd755f43dc8b9ee5` | Meta `muse-ember-` models get the Muse profile |
+| `fc145da59c59eba33553bec7867f429813aa8301` | Z.AI sends `tool_stream: true` on streamed tool requests to GLM 4.6 through 5.4, never through a gateway |
+| `59b91f6d2208d6eecc3a9d00babe5492f3d119c2` | `CompactionPart.EncryptedContent` and `CompactionPart.Kind` serialize as `encrypted_content` and `kind`, with the legacy `provider_details` copy kept and read back; Go's `CompactionPart` stays response-only |
+| `241d47d55e8b3cc58c54aaa0f729653281d833fa` | Anthropic and OpenAI Responses restate the current instructions as a system part at the end of the first request after the compaction they send; Go has no instruction delta parts to order it against |
+| `c30a98f6f8fc3bc92f495edcf70572a2c78099d9` | `Workspace.Move`, `Workspace.Copy`, `WorkspaceMove`, and `WorkspaceCopy`; a local move across filesystems does not keep the source's group or POSIX ACL |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

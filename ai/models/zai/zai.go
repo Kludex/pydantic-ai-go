@@ -18,6 +18,12 @@ import (
 
 const defaultBaseURL = "https://api.z.ai/api/paas/v4"
 
+// toolStreamModels take Z.AI's tool_stream parameter, which streams tool call arguments. Gateways
+// serving GLM models don't accept it.
+var toolStreamModels = map[string]bool{
+	"glm-5.4": true, "glm-5.3": true, "glm-5.2": true, "glm-5.1": true, "glm-5": true, "glm-4.7": true, "glm-4.6": true,
+}
+
 // Model calls Z.AI GLM models and preserves their reasoning across turns.
 type Model struct {
 	*ai.ModelWrapper
@@ -144,6 +150,13 @@ func (model *Model) StreamRequest(
 	prepared, err := model.prepareParams(params)
 	if err != nil {
 		return nil, err
+	}
+	if model.model.ProviderName() == "zai" && toolStreamModels[strings.ToLower(model.Name())] &&
+		(len(prepared.Tools) > 0 || prepared.OutputTool != nil) {
+		// prepareParams has detached ExtraBody and set clear_thinking for every tool_stream model.
+		if _, configured := prepared.Settings.ExtraBody["tool_stream"]; !configured {
+			prepared.Settings.ExtraBody["tool_stream"] = true
+		}
 	}
 	return model.model.StreamRequest(ctx, messages, prepared)
 }

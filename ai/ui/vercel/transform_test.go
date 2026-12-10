@@ -68,7 +68,7 @@ func TestTransformStreamVariants(t *testing.T) {
 			}}}},
 			ai.PartEndEvent{PartID: "file", Part: ai.FilePart{}},
 			ai.PartStartEvent{PartID: "compaction", Part: ai.CompactionPart{
-				Content: "summary", ID: "compact-1", ProviderName: "openai",
+				Content: "summary", ID: "compact-1", EncryptedContent: "opaque", ProviderName: "openai",
 				ProviderDetails: map[string]any{"encrypted": "value"},
 			}},
 			ai.ToolAvailabilityDeltaEvent{Part: ai.ToolAvailabilityDeltaPart{
@@ -124,7 +124,9 @@ func TestTransformStreamVariants(t *testing.T) {
 	compaction := chunks[chunkIndex(chunks, vercel.ChunkDataCompaction)].Data.(map[string]any)
 	if compaction["content"] != "summary" || compaction["id"] != "compact-1" ||
 		compaction["provider_name"] != "openai" ||
-		compaction["provider_details"].(map[string]any)["encrypted"] != "value" {
+		compaction["provider_details"].(map[string]any)["encrypted"] != "value" ||
+		compaction["provider_details"].(map[string]any)["encrypted_content"] != "opaque" ||
+		compaction["kind"] != "summary" {
 		t.Fatalf("unexpected compaction data: %#v", compaction)
 	}
 	availability := chunks[chunkIndex(chunks, vercel.ChunkDataToolAvailability)].Data.(map[string]any)

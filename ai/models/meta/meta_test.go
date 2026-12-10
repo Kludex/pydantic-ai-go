@@ -165,6 +165,9 @@ func TestMuseNativeTools(t *testing.T) {
 	if !meta.NewChatModel("muse-spark-1.3").SupportsNativeTool(ai.WebSearchTool{}) {
 		t.Fatal("Muse chat should support web search")
 	}
+	if !meta.NewModel("muse-ember-1.1").SupportsNativeTool(ai.WebSearchTool{}) {
+		t.Fatal("Muse Ember should get the Muse profile")
+	}
 	params := ai.ModelRequestParams{NativeTools: []ai.NativeTool{
 		ai.WebSearchTool{}, ai.ImageGenerationTool{Optional: true},
 	}}

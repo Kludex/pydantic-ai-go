@@ -431,8 +431,8 @@ func replayAsEvents(response *ModelResponse) iter.Seq2[ModelStreamEvent, error] 
 				}
 			case CompactionPart:
 				if !yield(CompactionEvent{
-					PartID: partID, Content: part.Content, ID: part.ID,
-					ProviderName: part.ProviderName, ProviderDetails: cloneSchemaMap(part.ProviderDetails),
+					PartID: partID, Content: part.Content, ID: part.ID, EncryptedContent: part.EncryptedContent,
+					Kind: part.Kind, ProviderName: part.ProviderName, ProviderDetails: cloneSchemaMap(part.ProviderDetails),
 				}, nil) {
 					return
 				}

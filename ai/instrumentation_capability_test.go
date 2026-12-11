@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
 	"github.com/Kludex/pydantic-ai-go/ai/models/fakes"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/baggage"
 	"go.opentelemetry.io/otel/codes"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -730,4 +733,176 @@ func TestInstrumentationCapabilityStructuredFinalResult(t *testing.T) {
 		return
 	}
 	t.Fatal("agent run span missing")
+}
+
+func TestInstrumentationCapabilityRecordsApprovalDecisions(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	previous := otel.GetTracerProvider()
+	otel.SetTracerProvider(provider)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previous)
+		_ = provider.Shutdown(t.Context())
+	})
+	model := fakes.NewFunctionModel(func(
+		_ context.Context, messages []ai.ModelMessage, _ ai.ModelRequestParams,
+	) (*ai.ModelResponse, error) {
+		if len(messages) == 1 {
+			return &ai.ModelResponse{Parts: []ai.ResponsePart{
+				ai.ToolCallPart{ToolName: "lookup", ToolCallID: "approved", Args: json.RawMessage(`{"query":"a"}`)},
+				ai.ToolCallPart{ToolName: "lookup", ToolCallID: "denied", Args: json.RawMessage(`{"query":"b"}`)},
+				ai.ToolCallPart{ToolName: "lookup", ToolCallID: "invalid", Args: json.RawMessage(`{"query":"c"}`)},
+			}}, nil
+		}
+		return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "done"}}}, nil
+	})
+	newAgent := func(capabilities ...ai.Capability) *ai.Agent[struct{}, string] {
+		agent := ai.NewAgent[struct{}, string](model, ai.WithCapabilities(capabilities...))
+		ai.AddSimpleTool(agent, "lookup", func(context.Context, struct {
+			Query string `json:"query"`
+		}) (string, error) {
+			return "found", nil
+		}, ai.WithApprovalRequired())
+		return agent
+	}
+	agent := newAgent(ai.NewInstrumentation(ai.WithInstrumentationTracerProvider(provider)))
+	paused, err := agent.Run(t.Context(), "go", struct{}{})
+	if err != nil || paused.Deferred() == nil {
+		t.Fatalf("run did not defer: result=%+v err=%v", paused, err)
+	}
+	invalid := ai.ToolApproved{OverrideArgs: json.RawMessage(`{"query":42}`)}
+	results := ai.DeferredToolResults{Approvals: map[string]ai.ToolApproval{
+		"approved": ai.ApproveTool(), "denied": ai.DenyTool("no"), "invalid": invalid,
+	}}
+	exporter.Reset()
+	if _, err := agent.Run(
+		t.Context(), "", struct{}{}, ai.WithMessageHistory(paused.Messages()), ai.WithDeferredToolResults(results),
+	); err != nil {
+		t.Fatal(err)
+	}
+	decisions := map[string]string{}
+	for _, span := range exporter.GetSpans() {
+		for _, event := range span.Events {
+			if event.Name != "pydantic_ai.approval.decision" {
+				continue
+			}
+			attributes := instrumentationSpanAttributes(event.Attributes)
+			if attributes["gen_ai.tool.name"] != "lookup" {
+				t.Fatalf("decision attributes: %+v", attributes)
+			}
+			decisions[attributes["gen_ai.tool.call.id"].(string)] = fmt.Sprintf(
+				"%s:%v", span.Name, attributes["pydantic_ai.approval.approved"],
+			)
+		}
+	}
+	want := map[string]string{
+		"approved": "execute_tool lookup:true", "invalid": "execute_tool lookup:true", "denied": "invoke_agent agent:false",
+	}
+	if !maps.Equal(decisions, want) {
+		t.Fatalf("decisions = %v, want %v", decisions, want)
+	}
+
+	exporter.Reset()
+	ctx, outer := provider.Tracer("host").Start(t.Context(), "host")
+	if _, err := newAgent().Run(
+		ctx, "", struct{}{}, ai.WithMessageHistory(paused.Messages()), ai.WithDeferredToolResults(results),
+	); err != nil {
+		t.Fatal(err)
+	}
+	outer.End()
+	delegating := fakes.NewFunctionModel(func(
+		_ context.Context, messages []ai.ModelMessage, _ ai.ModelRequestParams,
+	) (*ai.ModelResponse, error) {
+		if len(messages) == 1 {
+			return &ai.ModelResponse{Parts: []ai.ResponsePart{
+				ai.ToolCallPart{ToolName: "delegate", ToolCallID: "delegate", Args: json.RawMessage(`{}`)},
+			}}, nil
+		}
+		return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "done"}}}, nil
+	})
+	parent := ai.NewAgent[struct{}, string](
+		delegating, ai.WithCapabilities(ai.NewInstrumentation(ai.WithInstrumentationTracerProvider(provider))),
+	)
+	ai.AddSimpleTool(parent, "delegate", func(ctx context.Context, _ struct{}) (string, error) {
+		result, err := newAgent().Run(
+			ctx, "", struct{}{}, ai.WithMessageHistory(paused.Messages()), ai.WithDeferredToolResults(results),
+		)
+		if err != nil {
+			return "", err
+		}
+		return result.Output, nil
+	})
+	if _, err := parent.Run(t.Context(), "go", struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, span := range exporter.GetSpans() {
+		if len(span.Events) > 0 {
+			t.Fatalf("uninstrumented run recorded on %q: %+v", span.Name, span.Events)
+		}
+	}
+}
+
+func TestInstrumentationCapabilitySpanMetadataKeys(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	t.Cleanup(func() { _ = provider.Shutdown(t.Context()) })
+	model := fakes.NewFunctionModel(func(
+		_ context.Context, messages []ai.ModelMessage, _ ai.ModelRequestParams,
+	) (*ai.ModelResponse, error) {
+		if len(messages) == 1 {
+			return &ai.ModelResponse{Parts: []ai.ResponsePart{
+				ai.ToolCallPart{ToolName: "lookup", ToolCallID: "ok", Args: json.RawMessage(`{"query":"a"}`)},
+				ai.ToolCallPart{ToolName: "lookup", ToolCallID: "bad", Args: json.RawMessage(`{"query":1}`)},
+			}}, nil
+		}
+		return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.ToolCallPart{
+			ToolName: "normalize", ToolCallID: "final", Args: json.RawMessage(`{"city":"Paris"}`),
+		}}}, nil
+	})
+	output := ai.NewOutputFunction("normalize", func(
+		_ context.Context, _ *ai.RunContext[struct{}], input outputFunctionInput,
+	) (string, error) {
+		return input.City, nil
+	})
+	agent := ai.NewOutputFunctionAgent(model, output,
+		ai.WithCapabilities(ai.NewInstrumentation(
+			ai.WithInstrumentationTracerProvider(provider), ai.WithInstrumentationContent(false),
+			ai.WithInstrumentationSpanMetadataKeys("tenant", "tier", "beta", "ratio", "large", "tags", "missing", "empty"),
+		)),
+		ai.WithMetadata(map[string]any{
+			"tenant": "acme", "tier": 3, "beta": true, "ratio": 0.5, "large": int64(1) << 40,
+			"tags": []string{"a", "b"}, "empty": nil, "secret": "hidden",
+		}),
+	)
+	ai.AddSimpleTool(agent, "lookup", func(context.Context, struct {
+		Query string `json:"query"`
+	}) (string, error) {
+		return "found", nil
+	})
+	if _, err := agent.Run(t.Context(), "go", struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"pydantic_ai.run.metadata.tenant": "acme", "pydantic_ai.run.metadata.tier": int64(3),
+		"pydantic_ai.run.metadata.beta": true, "pydantic_ai.run.metadata.ratio": 0.5,
+		"pydantic_ai.run.metadata.large": int64(1) << 40, "pydantic_ai.run.metadata.tags": `["a","b"]`,
+	}
+	names := map[string]bool{}
+	for _, span := range exporter.GetSpans() {
+		names[span.Name] = true
+		attributes := instrumentationSpanAttributes(span.Attributes)
+		got := map[string]any{}
+		for key, value := range attributes {
+			if strings.HasPrefix(key, "pydantic_ai.run.metadata.") {
+				got[key] = value
+			}
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("span %q metadata = %v, want %v", span.Name, got, want)
+		}
+	}
+	if !names["invoke_agent agent"] || !names["chat function-model"] || !names["execute_tool lookup"] ||
+		!names["execute_tool normalize"] {
+		t.Fatalf("missing spans: %v", names)
+	}
 }

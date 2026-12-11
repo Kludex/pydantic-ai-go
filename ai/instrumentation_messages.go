@@ -86,7 +86,10 @@ func telemetryRequestMessageGroups(
 			}
 		case ToolAvailabilityDeltaPart:
 			nextRole = "system"
-			nextParts = []any{telemetryText("Tools available: "+strings.Join(part.ToolsAdded, ", "), includeContent)}
+			text := telemetryText("Tools available: "+strings.Join(part.ToolsAdded, ", "), includeContent)
+			// Marks a state change, so a trace viewer does not read it as a system prompt.
+			text["kind"] = part.requestPartKind()
+			nextParts = []any{text}
 		default:
 			continue
 		}

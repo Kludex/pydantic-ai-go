@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"slices"
 	"sync"
 	"time"
 
@@ -28,6 +29,7 @@ type instrumentationConfig struct {
 	version                          int
 	agentName                        string
 	agentNameSet                     bool
+	spanMetadataKeys                 []string
 }
 
 type instrumentationNames struct {
@@ -112,6 +114,16 @@ func WithInstrumentationAggregatedUsageAttributeNames(enabled bool) Instrumentat
 	return func(config *instrumentationConfig) { config.useAggregatedUsageAttributeNames = enabled }
 }
 
+// WithInstrumentationSpanMetadataKeys records these top-level keys of the run's metadata on the run span and each
+// of its model request, tool execution, and output function spans, as pydantic_ai.run.metadata.<key> attributes.
+// This lets you filter or group model and tool calls by, for example, a tenant ID without joining on the run span.
+// A key the metadata does not have, or has as nil, is left out. Strings, booleans, and numbers are recorded as
+// they are, other values as JSON. You choose which keys are safe to record: they are recorded even when
+// content is excluded. Spans outside an agent run have no run metadata, so a bare InstrumentedModel ignores this.
+func WithInstrumentationSpanMetadataKeys(keys ...string) InstrumentationOption {
+	return func(config *instrumentationConfig) { config.spanMetadataKeys = slices.Clone(keys) }
+}
+
 // InstrumentedModel emits OpenTelemetry spans and metrics around direct model requests.
 type InstrumentedModel struct {
 	*ModelWrapper
@@ -125,6 +137,7 @@ type InstrumentedModel struct {
 	excludeMessageHistory         bool
 	useAggregatedUsage            bool
 	version                       int
+	spanMetadataKeys              []string
 }
 
 // NewInstrumentedModel creates a transparent model decorator. Content is included by default.
@@ -168,7 +181,37 @@ func newInstrumentationRuntime(options []InstrumentationOption) (*InstrumentedMo
 		includeModelRequestParameters: config.includeModelRequestParameters,
 		excludeMessageHistory:         config.excludeMessageHistory,
 		useAggregatedUsage:            config.useAggregatedUsageAttributeNames, version: config.version,
+		spanMetadataKeys: config.spanMetadataKeys,
 	}, config.agentName, config.agentNameSet
+}
+
+func (model *InstrumentedModel) runMetadataAttributes(info *RunInfo) []attribute.KeyValue {
+	if len(model.spanMetadataKeys) == 0 {
+		return nil
+	}
+	metadata := info.Metadata()
+	attributes := make([]attribute.KeyValue, 0, len(model.spanMetadataKeys))
+	for _, key := range model.spanMetadataKeys {
+		name := "pydantic_ai.run.metadata." + key
+		switch value := metadata[key].(type) {
+		case nil:
+		case string:
+			attributes = append(attributes, attribute.String(name, value))
+		case bool:
+			attributes = append(attributes, attribute.Bool(name, value))
+		case int:
+			attributes = append(attributes, attribute.Int(name, value))
+		case int64:
+			attributes = append(attributes, attribute.Int64(name, value))
+		case float64:
+			attributes = append(attributes, attribute.Float64(name, value))
+		default:
+			attributes = append(attributes, attribute.String(
+				name, telemetryJSON(telemetryOutputValue(value, model.includeBinaryContent)),
+			))
+		}
+	}
+	return attributes
 }
 
 // currentRequestStart returns the index of the trailing requests no response has answered yet,
@@ -291,13 +334,14 @@ type instrumentedRequest struct {
 }
 
 func (model *InstrumentedModel) startRequest(
-	ctx context.Context, messages []ModelMessage, params ModelRequestParams,
+	ctx context.Context, messages []ModelMessage, params ModelRequestParams, extra ...attribute.KeyValue,
 ) (context.Context, *instrumentedRequest) {
-	return model.startOperation(ctx, "chat", messages, params)
+	return model.startOperation(ctx, "chat", messages, params, extra...)
 }
 
 func (model *InstrumentedModel) startOperation(
 	ctx context.Context, operation string, messages []ModelMessage, params ModelRequestParams,
+	extra ...attribute.KeyValue,
 ) (context.Context, *instrumentedRequest) {
 	attributes := []attribute.KeyValue{
 		attribute.String("gen_ai.operation.name", operation),
@@ -305,6 +349,7 @@ func (model *InstrumentedModel) startOperation(
 		attribute.String("logfire.msg", operation+" "+model.Name()),
 	}
 	attributes = append(attributes, instrumentationBaggageAttributes(ctx)...)
+	attributes = append(attributes, extra...)
 	attributes = append(attributes, modelSettingAttributes(params.Settings)...)
 	if definitions := telemetryToolDefinitions(params); definitions != "" {
 		attributes = append(attributes, attribute.String("gen_ai.tool.definitions", definitions))

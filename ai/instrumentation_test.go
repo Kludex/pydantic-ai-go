@@ -219,7 +219,7 @@ func TestInstrumentedModelRequest(t *testing.T) {
 	}
 	for _, fragment := range []string{
 		"system", "spoken input", "aW5wdXQgdm9pY2U=", "plain user prompt", "hello", "c2VjcmV0",
-		"prior-id", "plain retry", "new_tool", "history",
+		"prior-id", "plain retry", "new_tool", `"kind":"tool-availability-delta"`, "history",
 	} {
 		if !strings.Contains(input, fragment) {
 			t.Fatalf("input telemetry omitted %q: %s", fragment, input)

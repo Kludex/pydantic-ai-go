@@ -187,6 +187,8 @@ Output-function spans include the validated model value as their arguments and t
 
 Tool deferrals are control flow in the default format. Their spans remain successful and use `pydantic_ai.tool.deferral.name` and `pydantic_ai.tool.deferral.metadata` attributes.
 
+When a deferred approval is resolved, a `pydantic_ai.approval.decision` event with `gen_ai.tool.call.id`, `gen_ai.tool.name`, and `pydantic_ai.approval.approved` records the decision. An approved call carries it on its `execute_tool` span. A denied call never runs, so it goes on the run span.
+
 ## Prompt-cache health
 
 You get cache-health telemetry without another option. This example uses a fake model to reproduce a collapsed cache without contacting a provider:
@@ -277,6 +279,8 @@ Disable content before you send telemetry outside your trust boundary. Pass `Wit
 `WithInstrumentationContent(false)` keeps message roles and part types but removes prompts, completions, tool arguments, tool results, and final output. This preserves trace structure without exporting user content.
 
 Application run metadata is still exported in the `metadata` attribute because it is intended for trace filtering and evaluation. Do not put secrets in metadata. `WithInstrumentationBinaryContent(false)` redacts `BinaryContent` values nested inside metadata.
+
+`WithInstrumentationSpanMetadataKeys("tenant_id")` also records those metadata keys on the run span and each of its model request, tool, and output function spans, as `pydantic_ai.run.metadata.tenant_id`. You can then filter model and tool calls by tenant without joining on the run span. Strings, booleans, and numbers are recorded as they are, other values as JSON, and a missing or nil key is left out. They are recorded even with content disabled, so pick keys that are safe to export.
 
 `WithInstrumentationBinaryContent(false)` keeps media types but removes inline bytes. It applies to files, retained `SpeechPart` audio, maps, slices, `ToolReturn`, and deferred metadata. It does not inspect fields inside your own struct types.
 

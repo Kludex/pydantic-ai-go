@@ -84,6 +84,10 @@ type Connection struct {
 	responseFrames   map[string]int
 	toolItems        map[string]*toolItems
 	prunedCalls      map[string]bool
+	// deferredExplicit reports that a deferred request is one the caller made, not a tool batch's follow-up.
+	deferredExplicit bool
+	// conversationChanged reports that an item or audio turn joined the conversation since the last response.create.
+	conversationChanged bool
 }
 
 type outputItem struct {
@@ -110,6 +114,7 @@ func New(config Config) (*Connection, error) {
 		config: config, socket: config.Socket, model: config.ServerModel, seenToolCalls: map[string]struct{}{},
 		toolBatches: map[string]*toolBatch{}, toolResponses: map[string]string{}, idleTimeoutItems: map[string]bool{},
 		responseFrames: map[string]int{}, toolItems: map[string]*toolItems{}, prunedCalls: map[string]bool{},
+		conversationChanged: true,
 	}, nil
 }
 
@@ -209,7 +214,7 @@ func (connection *Connection) Send(ctx context.Context, input realtime.Input) er
 		}); err != nil || !input.Respond {
 			return err
 		}
-		return connection.requestResponse(ctx, []int{inputIndex})
+		return connection.requestResponse(ctx, []int{inputIndex}, false)
 	case realtime.ToolResult:
 		parts, err := userContent(input.Content, connection.config.SupportsImages)
 		if err != nil {
@@ -244,13 +249,13 @@ func (connection *Connection) Send(ctx context.Context, input realtime.Input) er
 		if batched {
 			return connection.answerToolBatch(ctx, responseID)
 		}
-		return connection.requestResponse(ctx, []int{inputIndex})
+		return connection.requestResponse(ctx, []int{inputIndex}, false)
 	case realtime.CommitAudio:
 		return connection.writeJSON(ctx, map[string]any{"type": "input_audio_buffer.commit"})
 	case realtime.ClearAudio:
 		return connection.writeJSON(ctx, map[string]any{"type": "input_audio_buffer.clear"})
 	case realtime.CreateResponse:
-		return connection.requestResponse(ctx, []int{inputIndex})
+		return connection.requestResponse(ctx, []int{inputIndex}, false)
 	case realtime.CancelResponse:
 		connection.stateMu.Lock()
 		active := connection.responseActive
@@ -291,10 +296,12 @@ func (connection *Connection) sendText(ctx context.Context, text string, respond
 	}); err != nil || !respond {
 		return err
 	}
-	return connection.requestResponse(ctx, []int{inputIndex})
+	return connection.requestResponse(ctx, []int{inputIndex}, false)
 }
 
-func (connection *Connection) requestResponse(ctx context.Context, inputs []int) error {
+// requestResponse asks for a response now, or defers it until the active one ends. An automatic request is a tool
+// batch's follow-up, which is skipped if nothing joined the conversation before the active response started.
+func (connection *Connection) requestResponse(ctx context.Context, inputs []int, automatic bool) error {
 	connection.mu.RLock()
 	closed := connection.closed
 	connection.mu.RUnlock()
@@ -304,9 +311,11 @@ func (connection *Connection) requestResponse(ctx context.Context, inputs []int)
 	connection.stateMu.Lock()
 	if connection.responseActive {
 		connection.deferredInputs = append(connection.deferredInputs, inputs...)
+		connection.deferredExplicit = connection.deferredExplicit || !automatic
 		connection.stateMu.Unlock()
 		return nil
 	}
+	connection.conversationChanged = false
 	connection.responseActive = true
 	connection.responseInputs = slices.Clone(inputs)
 	connection.stateMu.Unlock()
@@ -333,6 +342,13 @@ func clientEventID(kind string, inputs []int) string {
 }
 
 func (connection *Connection) writeJSON(ctx context.Context, value any) error {
+	if frame, ok := value.(map[string]any); ok {
+		if kind := frame["type"]; kind == "conversation.item.create" || kind == "input_audio_buffer.commit" {
+			connection.stateMu.Lock()
+			connection.conversationChanged = true
+			connection.stateMu.Unlock()
+		}
+	}
 	if connection.config.ManualAudioTurns {
 		connection.manualMu.Lock()
 		defer connection.manualMu.Unlock()
@@ -375,10 +391,19 @@ func (connection *Connection) Events(ctx context.Context) iter.Seq2[realtime.Cod
 				continue
 			}
 			var lifecycle struct {
-				Type   string `json:"type"`
-				ItemID string `json:"item_id"`
+				Type     string `json:"type"`
+				ItemID   string `json:"item_id"`
+				Response struct {
+					ID     string `json:"id"`
+					Status string `json:"status"`
+				} `json:"response"`
 			}
 			_ = json.Unmarshal(data, &lifecycle)
+			if lifecycle.Type == "input_audio_buffer.committed" {
+				connection.stateMu.Lock()
+				connection.conversationChanged = true
+				connection.stateMu.Unlock()
+			}
 			if lifecycle.Type == "input_audio_buffer.timeout_triggered" && connection.config.InputTranscriptionEnabled {
 				connection.idleTimeoutItems[lifecycle.ItemID] = true
 			}
@@ -438,10 +463,18 @@ func (connection *Connection) Events(ctx context.Context) iter.Seq2[realtime.Cod
 					// An id-less done ends the active response, whose tool calls it closes.
 					connection.stateMu.Lock()
 					endedResponseID = cmp.Or(done.ProviderResponseID, connection.activeResponseID)
+					skipped := connection.skipStaleFollowUp(lifecycle.Response.ID, lifecycle.Response.Status, endedResponseID)
 					connection.stateMu.Unlock()
+					if skipped > 0 && !yield(realtime.ResponseRequestsMerged{Count: skipped}, nil) {
+						return
+					}
 				}
 				connection.observe(event)
 				if _, ok := event.(realtime.ResponseDone); ok {
+					if err := connection.sendDeferredResponse(ctx); err != nil {
+						yield(nil, err)
+						return
+					}
 					connection.stateMu.Lock()
 					batch := connection.toolBatches[endedResponseID]
 					if batch != nil {
@@ -453,10 +486,6 @@ func (connection *Connection) Events(ctx context.Context) iter.Seq2[realtime.Cod
 							yield(nil, err)
 							return
 						}
-					}
-					if err := connection.sendDeferredResponse(ctx); err != nil {
-						yield(nil, err)
-						return
 					}
 				}
 				sessionError, failed := event.(realtime.SessionError)
@@ -544,6 +573,22 @@ func (connection *Connection) observe(event realtime.CodecEvent) {
 	}
 }
 
+// skipStaleFollowUp drops deferred tool batch follow-ups the completed active response already answered, because
+// nothing joined the conversation since it was requested; sent anyway, the model repeats its last tool call. It
+// returns how many requests the ending response answered in their place. The caller holds stateMu.
+func (connection *Connection) skipStaleFollowUp(frameResponseID, status, endedResponseID string) int {
+	completed := status != "cancelled" && status != "failed" && status != "incomplete"
+	matchesActive := frameResponseID == "" ||
+		connection.responseActive && (connection.activeResponseID == "" || connection.activeResponseID == frameResponseID)
+	if len(connection.deferredInputs) == 0 || connection.deferredExplicit || connection.conversationChanged ||
+		!completed || endedResponseID == "" || !connection.responseActive || !matchesActive {
+		return 0
+	}
+	skipped := len(connection.deferredInputs)
+	connection.deferredInputs = nil
+	return skipped
+}
+
 func (connection *Connection) rejectResponse(ctx context.Context, inputIndex int) error {
 	connection.stateMu.Lock()
 	matched := connection.responseActive && connection.activeResponseID == "" && slices.Contains(connection.responseInputs, inputIndex)
@@ -569,7 +614,7 @@ func (connection *Connection) answerToolBatch(ctx context.Context, responseID st
 	}
 	connection.stateMu.Unlock()
 	if ready {
-		return connection.requestResponse(ctx, []int{input})
+		return connection.requestResponse(ctx, []int{input}, true)
 	}
 	return nil
 }
@@ -581,9 +626,11 @@ func (connection *Connection) sendDeferredResponse(ctx context.Context) error {
 		return nil
 	}
 	inputs := slices.Clone(connection.deferredInputs)
+	automatic := !connection.deferredExplicit
 	connection.deferredInputs = nil
+	connection.deferredExplicit = false
 	connection.stateMu.Unlock()
-	return connection.requestResponse(ctx, inputs)
+	return connection.requestResponse(ctx, inputs, automatic)
 }
 
 func (connection *Connection) reconnect(ctx context.Context) (bool, error) {
@@ -699,6 +746,7 @@ func (connection *Connection) reconnect(ctx context.Context) (bool, error) {
 			connection.activeResponseID = ""
 			connection.responseInputs = nil
 			connection.deferredInputs = nil
+			connection.deferredExplicit = false
 			clear(connection.toolBatches)
 			clear(connection.toolResponses)
 			connection.outputItems = nil

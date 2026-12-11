@@ -161,6 +161,10 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `59b91f6d2208d6eecc3a9d00babe5492f3d119c2` | `CompactionPart.EncryptedContent` and `CompactionPart.Kind` serialize as `encrypted_content` and `kind`, with the legacy `provider_details` copy kept and read back; Go's `CompactionPart` stays response-only |
 | `241d47d55e8b3cc58c54aaa0f729653281d833fa` | Anthropic and OpenAI Responses restate the current instructions as a system part at the end of the first request after the compaction they send; Go has no instruction delta parts to order it against |
 | `c30a98f6f8fc3bc92f495edcf70572a2c78099d9` | `Workspace.Move`, `Workspace.Copy`, `WorkspaceMove`, and `WorkspaceCopy`; a local move across filesystems does not keep the source's group or POSIX ACL |
+| `edd841b83c306be9aeb5dd302ac4180993d3028b` | OpenAI, Azure, and xAI realtime connections skip a tool batch's held-back follow-up when nothing joined the conversation since the last `response.create`, and send a held-back request before the ending response's follow-up |
+| `fe15d631e582627c3cfc1f7b61c6d8e25925b5cb` | `Instrumentation` records `pydantic_ai.approval.decision` span events; Go has no `answered_by` attribute or durable replay state to read |
+| `dfbd1bfdb915ecb914d18ec6fcee4f5085834c34` | `WithInstrumentationSpanMetadataKeys` records chosen run metadata keys on run, model request, tool, and output function spans |
+| `79c24a0ce7e8b2218a2196bdf818ea15f059efb2` | Trace messages mark a `ToolAvailabilityDeltaPart` with `kind`; Go has no settings or capability-load delta parts |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

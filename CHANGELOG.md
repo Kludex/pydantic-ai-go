@@ -20,6 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 - Google `gemini-nano-banana-2.1` and `gemini-nano-banana-3` generate images, with their thinking levels and geometry. `ai.ImageGenerationSize8K` and `google.ImageSize8K` request Nano Banana 3's 8K tier.
 - GPT Image 2.5 and 2.6 Flare and Sunburst models take GPT Image 2 geometry, and the image-generation subagent rejects them as dedicated image models.
 - Google maps the `MALFORMED_RESPONSE`, `MISSING_THOUGHT_SIGNATURE`, `ESCALATION`, and `PUP_LIMITED_DISABLED` finish reasons.
+- `ai.WithInstrumentationSpanMetadataKeys` records chosen run metadata keys on the run span and each of its model request, tool, and output function spans as `pydantic_ai.run.metadata.<key>` attributes.
+- `Instrumentation` records each deferred approval decision as a `pydantic_ai.approval.decision` span event: on the approved call's `execute_tool` span, or on the run span for a denied call.
+- Trace messages mark a `ToolAvailabilityDeltaPart` with `kind: "tool-availability-delta"`, so a viewer does not read it as a system prompt.
 
 - `ai.ToolReturnOutcomeSkipped` marks the result of a call the run did not execute because a final result was already processed. The AG-UI adapter carries it across round trips, and MCP sampling does not report it as an error.
 - `openai.ChatCompatibility.SingleSystemMessage` joins leading Chat system messages into one. Crusoe sets it for Qwen models, whose chat template rejects a second leading system message.
@@ -53,6 +56,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 - OpenAI Chat returns `openai.RequestRejectedError` before sending tools to GPT-5.4 (not Pro) and GPT-5.6 with reasoning on, as it does for GPT-6.
 - A Chat stream that misses the finish reason `ChatCompatibility.RequireFinishReason` promises returns `ai.ModelTransportError` instead of `openai.APIError`. Both remain fallback-eligible.
 - On Vercel AI SDK v6+, a tool call the run discarded or a run error interrupted closes with `tool-input-error` instead of `tool-input-available`, so the frontend does not run it through `onToolCall`. The adapter loads such a call's `rawInput`.
+- OpenAI, Azure, and xAI realtime connections skip a tool batch's held-back follow-up `response.create` when nothing joined the conversation since the last one, which made the model repeat its last tool call. A request the caller made is still sent, and a held-back request now goes out before the follow-up to the response that just ended.
 
 ## [0.8.0] - 2026-11-28
 

@@ -269,3 +269,173 @@ func TestMalformedResponseDoneEndsResponseCreatedWithoutID(t *testing.T) {
 		t.Fatalf("next reply was deferred: %+v", frame)
 	}
 }
+
+func TestToolFollowUpWithNothingNewIsSkipped(t *testing.T) {
+	cases := []struct {
+		name   string
+		status string
+		input  func(t *testing.T, connection realtime.Connection, socket *websocket.Conn)
+		sent   bool
+	}{
+		{name: "nothing new", status: "completed"},
+		{name: "incomplete", status: "incomplete", sent: true},
+		{name: "failed", status: "failed", sent: true},
+		{name: "spoken turn", status: "completed", sent: true, input: func(t *testing.T, _ realtime.Connection, socket *websocket.Conn) {
+			_ = writeFrame(t.Context(), socket, map[string]any{"type": "input_audio_buffer.committed", "item_id": "u1"})
+		}},
+		{name: "committed turn", status: "completed", sent: true, input: func(t *testing.T, connection realtime.Connection, _ *websocket.Conn) {
+			if err := connection.Send(t.Context(), realtime.CommitAudio{}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "text context", status: "completed", sent: true, input: func(t *testing.T, connection realtime.Connection, _ *websocket.Conn) {
+			if err := connection.Send(t.Context(), realtime.TextContext{Text: "The user is at the store."}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "create response", status: "completed", sent: true, input: func(t *testing.T, connection realtime.Connection, _ *websocket.Conn) {
+			if err := connection.Send(t.Context(), realtime.CreateResponse{}); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			connection, socket, frames, events := protocolWire(t)
+			for _, text := range []string{"Add milk", "Add eggs"} {
+				if err := connection.Send(t.Context(), realtime.TextInput{Text: text}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			nextCreate(t, frames)
+			for _, response := range []string{"resp-1", "resp-2"} {
+				call := "call-" + response
+				_ = writeFrame(t.Context(), socket, map[string]any{"type": "response.created", "response": map[string]any{"id": response}})
+				_ = writeFrame(t.Context(), socket, map[string]any{"type": "response.function_call_arguments.done", "response_id": response, "call_id": call, "name": "add", "arguments": "{}"})
+				waitEvent(t, events, func(event realtime.CodecEvent) bool { _, ok := event.(realtime.ToolCall); return ok })
+				if err := connection.Send(t.Context(), realtime.ToolResult{ToolCallID: call, Output: "added"}); err != nil {
+					t.Fatal(err)
+				}
+				_ = writeFrame(t.Context(), socket, map[string]any{"type": "response.done", "response": map[string]any{"id": response, "status": "completed"}})
+				nextCreate(t, frames)
+			}
+			_ = writeFrame(t.Context(), socket, map[string]any{"type": "response.created", "response": map[string]any{"id": "resp-3"}})
+			waitEvent(t, events, func(event realtime.CodecEvent) bool { _, ok := event.(realtime.ResponseStarted); return ok })
+			if tc.input != nil {
+				tc.input(t, connection, socket)
+			}
+			_ = writeFrame(t.Context(), socket, map[string]any{"type": "response.done", "response": map[string]any{"id": "resp-3", "status": tc.status}})
+			if tc.sent {
+				nextCreate(t, frames)
+				return
+			}
+			merged := waitEvent(t, events, func(event realtime.CodecEvent) bool {
+				_, ok := event.(realtime.ResponseRequestsMerged)
+				return ok
+			})
+			if merged.(realtime.ResponseRequestsMerged).Count != 1 {
+				t.Fatalf("merged: %+v", merged)
+			}
+			waitEvent(t, events, func(event realtime.CodecEvent) bool { _, ok := event.(realtime.ResponseDone); return ok })
+			select {
+			case frame := <-frames:
+				t.Fatalf("stale follow-up: %+v", frame)
+			case <-time.After(20 * time.Millisecond):
+			}
+		})
+	}
+}
+
+func TestDeferredExplicitResponseIsSentWithNothingNew(t *testing.T) {
+	connection, socket, frames, events := protocolWire(t)
+	if err := connection.Send(t.Context(), realtime.CreateResponse{}); err != nil {
+		t.Fatal(err)
+	}
+	nextCreate(t, frames)
+	_ = writeFrame(t.Context(), socket, map[string]any{"type": "response.created", "response": map[string]any{"id": "resp-1"}})
+	waitEvent(t, events, func(event realtime.CodecEvent) bool { _, ok := event.(realtime.ResponseStarted); return ok })
+	if err := connection.Send(t.Context(), realtime.CreateResponse{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = writeFrame(t.Context(), socket, map[string]any{"type": "response.done", "response": map[string]any{"id": "resp-1", "status": "completed"}})
+	nextCreate(t, frames)
+}
+
+func nextCreate(t *testing.T, frames <-chan map[string]any) {
+	t.Helper()
+	for protocolFrame(t, frames)["type"] != "response.create" {
+	}
+}
+
+func waitEvent(t *testing.T, events <-chan realtime.CodecEvent, match func(realtime.CodecEvent) bool) realtime.CodecEvent {
+	t.Helper()
+	for {
+		select {
+		case event := <-events:
+			if match(event) {
+				return event
+			}
+		case <-time.After(time.Second):
+			t.Fatal("event did not arrive")
+			return nil
+		}
+	}
+}
+
+func TestSkippedToolFollowUpStopsWhenConsumerStops(t *testing.T) {
+	frames := make(chan map[string]any, 32)
+	server := handshakeServer(t, func(_ map[string]any, socket *websocket.Conn, ctx context.Context) {
+		_ = writeFrame(ctx, socket, map[string]any{"type": "session.updated"})
+		read := func() {
+			_, data, _ := socket.Read(ctx)
+			var frame map[string]any
+			_ = json.Unmarshal(data, &frame)
+			frames <- frame
+		}
+		read()
+		read()
+		read()
+		_ = writeFrame(ctx, socket, map[string]any{"type": "response.created", "response": map[string]any{"id": "r1"}})
+		_ = writeFrame(ctx, socket, map[string]any{"type": "response.function_call_arguments.done", "response_id": "r1", "call_id": "c1", "name": "add", "arguments": "{}"})
+		read()
+		_ = writeFrame(ctx, socket, map[string]any{"type": "response.done", "response": map[string]any{"id": "r1", "status": "completed"}})
+		read()
+		_ = writeFrame(ctx, socket, map[string]any{"type": "response.created", "response": map[string]any{"id": "r2"}})
+		_ = writeFrame(ctx, socket, map[string]any{"type": "response.function_call_arguments.done", "response_id": "r2", "call_id": "c2", "name": "add", "arguments": "{}"})
+		read()
+		_ = writeFrame(ctx, socket, map[string]any{"type": "response.done", "response": map[string]any{"id": "r2", "status": "completed"}})
+		read()
+		_ = writeFrame(ctx, socket, map[string]any{"type": "response.created", "response": map[string]any{"id": "r3"}})
+		_ = writeFrame(ctx, socket, map[string]any{"type": "response.done", "response": map[string]any{"id": "r3", "status": "completed"}})
+		_, _, _ = socket.Read(ctx)
+	})
+	defer server.Close()
+	connection, err := openairt.NewModel("gpt-realtime", openairt.WithAPIKey("key"), openairt.WithBaseURL(wsBase(server.URL))).Connect(t.Context(), realtime.ConnectParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = connection.Close(t.Context()) }()
+	for _, text := range []string{"Add milk", "Add eggs"} {
+		if err := connection.Send(t.Context(), realtime.TextInput{Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stopped := false
+	for event, eventErr := range connection.Events(t.Context()) {
+		if eventErr != nil {
+			t.Fatal(eventErr)
+		}
+		if call, ok := event.(realtime.ToolCall); ok {
+			if err := connection.Send(t.Context(), realtime.ToolResult{ToolCallID: call.ToolCallID, Output: "added"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, ok := event.(realtime.ResponseRequestsMerged); ok {
+			stopped = true
+			break
+		}
+	}
+	if !stopped {
+		t.Fatal("consumer never saw the skipped follow-up")
+	}
+}

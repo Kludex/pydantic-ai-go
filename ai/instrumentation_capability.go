@@ -126,6 +126,7 @@ func (instrumentation *Instrumentation) WrapRun(
 	if description := info.AgentDescription(); description != "" {
 		attributes = append(attributes, attribute.String("gen_ai.agent.description", description))
 	}
+	attributes = append(attributes, instrumentation.runtime.runMetadataAttributes(info)...)
 	ctx, span := instrumentation.runtime.tracer.Start(ctx, names.runSpan(name), trace.WithAttributes(attributes...))
 	ctx = context.WithValue(ctx, runSpanContextKey{}, true)
 	ctx = context.WithValue(ctx, instrumentationRuntimeContextKey{}, instrumentation.runtime)
@@ -223,7 +224,7 @@ func (instrumentation *Instrumentation) WrapModelRequest(
 	}
 	runtime := *instrumentation.runtime
 	runtime.ModelWrapper = WrapModel(model)
-	spanCtx, request := runtime.startRequest(ctx, messages, params)
+	spanCtx, request := runtime.startRequest(ctx, messages, params, runtime.runMetadataAttributes(info)...)
 	response, err := next(spanCtx, messages, params)
 	request.finish(spanCtx, response, err, 0)
 	return response, err
@@ -232,13 +233,13 @@ func (instrumentation *Instrumentation) WrapModelRequest(
 // OnToolValidationError records a failed tool call after inner capabilities decline recovery.
 func (instrumentation *Instrumentation) OnToolValidationError(
 	ctx context.Context,
-	_ *RunInfo,
+	info *RunInfo,
 	hook ToolHookContext,
 	rawArgs json.RawMessage,
 	validationErr error,
 ) (any, error) {
 	names := namesForInstrumentationVersion(instrumentation.runtime.version)
-	attributes := instrumentation.toolSpanAttributes(ctx, hook.Call, telemetryRawJSON(rawArgs))
+	attributes := instrumentation.toolSpanAttributes(ctx, info, hook.Call, telemetryRawJSON(rawArgs))
 	attributes = append(attributes,
 		attribute.String("logfire.msg", "invalid tool call: "+hook.Call.ToolName),
 		attribute.String("pydantic_ai.tool.failure_stage", "validation"),
@@ -249,6 +250,9 @@ func (instrumentation *Instrumentation) OnToolValidationError(
 	_, span := instrumentation.runtime.tracer.Start(
 		ctx, names.toolSpan(hook.Call.ToolName), trace.WithAttributes(attributes...),
 	)
+	if hook.Approved {
+		recordApprovalDecision(span, hook.Call, true)
+	}
 	recordSpanError(span, validationErr, instrumentation.runtime.includeContent)
 	span.End()
 	return nil, validationErr
@@ -257,7 +261,7 @@ func (instrumentation *Instrumentation) OnToolValidationError(
 // WrapToolExecution records local function-tool arguments and results.
 func (instrumentation *Instrumentation) WrapToolExecution(
 	ctx context.Context,
-	_ *RunInfo,
+	info *RunInfo,
 	hook ToolHookContext,
 	args any,
 	next ToolExecutionFunc,
@@ -268,9 +272,12 @@ func (instrumentation *Instrumentation) WrapToolExecution(
 	names := namesForInstrumentationVersion(instrumentation.runtime.version)
 	ctx, span := instrumentation.runtime.tracer.Start(
 		ctx, names.toolSpan(hook.Call.ToolName),
-		trace.WithAttributes(instrumentation.toolSpanAttributes(ctx, hook.Call, telemetryValue(args))...),
+		trace.WithAttributes(instrumentation.toolSpanAttributes(ctx, info, hook.Call, telemetryValue(args))...),
 	)
 	ctx = context.WithValue(ctx, toolSpanContextKey{}, true)
+	if hook.Approved {
+		recordApprovalDecision(span, hook.Call, true)
+	}
 	defer func() {
 		if err != nil {
 			if instrumentation.runtime.includeContent {
@@ -311,7 +318,7 @@ func (instrumentation *Instrumentation) WrapToolExecution(
 }
 
 func (instrumentation *Instrumentation) toolSpanAttributes(
-	ctx context.Context, call ToolCallPart, arguments any,
+	ctx context.Context, info *RunInfo, call ToolCallPart, arguments any,
 ) []attribute.KeyValue {
 	names := namesForInstrumentationVersion(instrumentation.runtime.version)
 	attributes := []attribute.KeyValue{
@@ -321,6 +328,7 @@ func (instrumentation *Instrumentation) toolSpanAttributes(
 		attribute.String("logfire.msg", "running tool: "+call.ToolName),
 	}
 	attributes = append(attributes, instrumentationBaggageAttributes(ctx)...)
+	attributes = append(attributes, instrumentation.runtime.runMetadataAttributes(info)...)
 	properties := map[string]any{
 		"gen_ai.tool.name":    map[string]any{},
 		"gen_ai.tool.call.id": map[string]any{},
@@ -338,7 +346,7 @@ func (instrumentation *Instrumentation) toolSpanAttributes(
 // WrapOutputProcessing records user output-function arguments and results.
 func (instrumentation *Instrumentation) WrapOutputProcessing(
 	ctx context.Context,
-	_ *RunInfo,
+	info *RunInfo,
 	hook OutputHookContext,
 	output any,
 	next OutputProcessingFunc,
@@ -360,6 +368,7 @@ func (instrumentation *Instrumentation) WrapOutputProcessing(
 		attribute.String("logfire.msg", "running output function: "+target),
 	}
 	attributes = append(attributes, instrumentationBaggageAttributes(ctx)...)
+	attributes = append(attributes, instrumentation.runtime.runMetadataAttributes(info)...)
 	if hook.ToolCall != nil && hook.ToolCall.ToolCallID != "" {
 		attributes = append(attributes, attribute.String("gen_ai.tool.call.id", hook.ToolCall.ToolCallID))
 	}
@@ -407,6 +416,24 @@ func instrumentationBaggageAttributes(ctx context.Context) []attribute.KeyValue 
 		}
 	}
 	return attributes
+}
+
+func recordApprovalDecision(span trace.Span, call ToolCallPart, approved bool) {
+	span.AddEvent("pydantic_ai.approval.decision", trace.WithAttributes(
+		attribute.String("gen_ai.tool.call.id", call.ToolCallID),
+		attribute.String("gen_ai.tool.name", call.ToolName),
+		attribute.Bool("pydantic_ai.approval.approved", approved),
+	))
+}
+
+// recordDeniedToolCall records a denial on the run's current span. A denied call never executes, so it has no tool
+// span; nothing is recorded unless the Instrumentation capability traces this run, so an enclosing span is untouched.
+func recordDeniedToolCall(ctx context.Context, runID string, call ToolCallPart) {
+	if _, instrumented := ctx.Value(instrumentationRuntimeContextKey{}).(*InstrumentedModel); !instrumented ||
+		baggage.FromContext(ctx).Member("gen_ai.agent.call.id").Value() != runID {
+		return
+	}
+	recordApprovalDecision(trace.SpanFromContext(ctx), call, false)
 }
 
 func instrumentationBaggage(ctx context.Context, name, runID, conversationID string) context.Context {

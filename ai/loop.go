@@ -3546,6 +3546,7 @@ func (r *run[Deps, Output]) executeCall(
 	if resolving && resolution.kind == deferredCallApproval {
 		switch approval := resolution.approval.(type) {
 		case ToolDenied:
+			recordDeniedToolCall(ctx, r.rc.RunID, call)
 			message := approval.Message
 			if message == "" {
 				message = "The tool call was denied."

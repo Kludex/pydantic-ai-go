@@ -388,6 +388,14 @@ func (a *Agent[Deps, Output]) AddTool(tool Tool[Deps]) {
 	a.tools = append(a.tools, tool.entry)
 }
 
+// HasRegisteredTool reports whether a function tool with this name is registered
+// directly on the agent. It does not resolve toolsets or per-run capabilities.
+func (a *Agent[Deps, Output]) HasRegisteredTool(name string) bool {
+	return slices.ContainsFunc(a.tools, func(entry toolEntry[Deps]) bool {
+		return entry.def.Name == name
+	})
+}
+
 // AddNativeTool registers a provider-executed tool. Required tools fail on
 // providers that do not support their kind; optional tools may be omitted.
 func (a *Agent[Deps, Output]) AddNativeTool(tool NativeTool) {

@@ -65,6 +65,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 - Google counts the web searches of a Gemini 3 response that has `web_search` tool calls but no grounding metadata, as when it searches and then calls a function.
 - `openai.NewModel` and `openai.NewResponsesModel` send `tool_choice: auto` instead of `required` for Meta Muse models on the `openai` provider, as through an OpenAI-compatible gateway, because Meta's API rejects a forced tool choice.
 
+### Fixed
+
+- AG-UI rejects frontend tools that duplicate directly registered agent tool names with `ErrInvalidInput` and HTTP 400 before streaming.
+
 ## [0.8.0] - 2026-11-28
 
 ### Added

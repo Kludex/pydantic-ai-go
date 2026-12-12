@@ -937,7 +937,7 @@ func (m *Model) buildPayload(
 		reasoningActive := reasoningEffort != "none" &&
 			(reasoningEffort != "" || m.chatCompatibility.ReasoningEnabledByDefault)
 		if !params.AllowText {
-			if m.chatCompatibility.DisableRequiredToolChoice ||
+			if m.chatCompatibility.DisableRequiredToolChoice || museOnOpenAIProvider(m.providerName, m.name) ||
 				(m.chatCompatibility.DisableForcedToolChoiceWithThinking && reasoningActive) {
 				req.ToolChoice = "auto"
 			} else {
@@ -1064,6 +1064,7 @@ func openAIModelReasoningActive(modelName, effort string) bool {
 func openAIIsGPT6Model(modelName string) bool {
 	for _, prefix := range []string{
 		"gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra",
+		"gpt-6.3-astra",
 	} {
 		if strings.HasPrefix(modelName, prefix) {
 			return true
@@ -1078,8 +1079,17 @@ func openAIChatToolsRequireReasoningOff(modelName string) bool {
 		strings.HasPrefix(modelName, "gpt-5.6") || openAIIsGPT6Model(modelName)
 }
 
+// Muse IDs reach the openai provider through compatible gateways, and Meta's API rejects a forced tool choice.
+func museOnOpenAIProvider(providerName, modelName string) bool {
+	name := modelName[strings.LastIndex(modelName, "/")+1:]
+	return providerName == "openai" && slices.ContainsFunc(
+		[]string{"muse-spark-", "muse-wonder-", "muse-ember-"},
+		func(prefix string) bool { return strings.HasPrefix(name, prefix) },
+	)
+}
+
 func openAIGPT6RejectsNoReasoning(modelName string) bool {
-	for _, prefix := range []string{"gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra"} {
+	for _, prefix := range []string{"gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		if strings.HasPrefix(modelName, prefix) {
 			return true
 		}

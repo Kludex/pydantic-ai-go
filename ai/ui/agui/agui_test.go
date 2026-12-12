@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
 	"github.com/Kludex/pydantic-ai-go/ai/models/fakes"
@@ -603,6 +604,71 @@ func TestHandlerValidation(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"type":"RUN_ERROR"`) {
 		t.Fatalf("handler did not stream model error: %d %s", response.Code, response.Body.String())
 	}
+}
+
+func TestHandlerSendsKeepalivesWhileQuiet(t *testing.T) {
+	slow := func(ctx context.Context, _ []ai.ModelMessage, _ ai.ModelRequestParams) (*ai.ModelResponse, error) {
+		select {
+		case <-time.After(50 * time.Millisecond):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "done"}}}, nil
+	}
+	body := `{"messages":[{"id":"user","role":"user","content":"hello"}]}`
+	for name, test := range map[string]struct {
+		interval  time.Duration
+		keepalive bool
+	}{
+		"enabled":  {interval: 5 * time.Millisecond, keepalive: true},
+		"disabled": {interval: -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			agent := ai.NewAgent[struct{}, string](fakes.NewFunctionModel(slow))
+			config := agui.Config{DisableContentTypeCheck: true, KeepaliveInterval: test.interval}
+			response := httptest.NewRecorder()
+			agui.NewAdapter(agent, config).Handler(struct{}{}).ServeHTTP(
+				response, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)),
+			)
+			stream := response.Body.String()
+			if strings.Contains(stream, ": keepalive\n\n") != test.keepalive || !strings.HasPrefix(stream, "data: ") ||
+				!strings.Contains(stream, `"type":"RUN_FINISHED"`) {
+				t.Fatalf("unexpected stream: %q", stream)
+			}
+		})
+	}
+
+	failing := &failingResponseWriter{header: http.Header{}}
+	agui.NewAdapter(ai.NewAgent[struct{}, string](fakes.NewFunctionModel(slow)), agui.Config{
+		DisableContentTypeCheck: true, KeepaliveInterval: -1,
+	}).Handler(struct{}{}).ServeHTTP(failing, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)))
+	if failing.header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("stream headers missing: %v", failing.header)
+	}
+
+	agent := ai.NewAgent[struct{}, string](fakes.NewFunctionModel(slow))
+	writer := &keepaliveFailingWriter{header: http.Header{}}
+	config := agui.Config{DisableContentTypeCheck: true, KeepaliveInterval: 5 * time.Millisecond}
+	agui.NewAdapter(agent, config).Handler(struct{}{}).ServeHTTP(
+		writer, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)),
+	)
+	if stream := writer.body.String(); stream == "" || strings.Contains(stream, "RUN_FINISHED") {
+		t.Fatalf("stream continued after a failed keepalive: %q", stream)
+	}
+}
+
+type keepaliveFailingWriter struct {
+	body   strings.Builder
+	header http.Header
+}
+
+func (writer *keepaliveFailingWriter) Header() http.Header { return writer.header }
+func (*keepaliveFailingWriter) WriteHeader(int)            {}
+func (writer *keepaliveFailingWriter) Write(data []byte) (int, error) {
+	if strings.HasPrefix(string(data), ":") {
+		return 0, errors.New("client went away")
+	}
+	return writer.body.Write(data)
 }
 
 func TestHandlerRejectsInvalidInput(t *testing.T) {

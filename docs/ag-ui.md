@@ -32,6 +32,8 @@ $ go run ./examples/agui
 
 Send AG-UI `RunAgentInput` JSON to `POST /`. The response uses `text/event-stream` and emits AG-UI JSON in SSE `data` records.
 
+While a run is quiet, as when the model thinks or a tool runs for a while, `Handler` sends a `: keepalive` SSE comment every 15 seconds. Proxies and load balancers would otherwise close the idle connection. Clients ignore comments. Set `KeepaliveInterval` in the config to change the interval, or to a negative value to send none.
+
 ## Trust client history
 
 `RunAgentInput.messages` is untrusted. The adapter converts it to model messages and always calls `SanitizeMessages` before the run. The secure default removes client-authored system prompts, uploaded-file references, unsafe file settings, and unresolved trailing tool calls.

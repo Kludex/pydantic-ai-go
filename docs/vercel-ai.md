@@ -32,6 +32,8 @@ $ go run ./examples/vercel-ai
 
 Send Vercel AI `submit-message` or `regenerate-message` JSON to `POST /`. The handler returns SSE with `x-vercel-ai-ui-message-stream: v1`. The final record is `data: [DONE]`.
 
+While a run is quiet, as when the model thinks or a tool runs for a while, `Handler` sends a `: keepalive` SSE comment every 15 seconds. Proxies and load balancers would otherwise close the idle connection. Clients ignore comments. Set `KeepaliveInterval` in the config to change the interval, or to a negative value to send none.
+
 ## Trust client history
 
 The adapter treats every `messages` value as untrusted. It converts UI message parts to model history and calls `SanitizeMessages` before every run. The secure default removes client system prompts, provider-hosted file references, unsafe file settings, and unresolved trailing tool calls.

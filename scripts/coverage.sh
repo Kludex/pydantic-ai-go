@@ -19,6 +19,7 @@ packages=(
     ./ai/internal/oauthcreds
     ./ai/internal/requestschema
     ./ai/internal/settingwarnings
+    ./ai/internal/sse
     ./ai/internal/thinking
     ./ai/images
     ./ai/images/fakes
@@ -102,6 +103,8 @@ for pkg in "${packages[@]}"; do
         go test ./ai/models/openaicodex ./ai/models/openaichatgpt -coverpkg="$pkg" -coverprofile="$profile" > /dev/null
     elif [ "$pkg" = "./ai/internal/settingwarnings" ]; then
         go test ./ai ./ai/mcp -coverpkg="$pkg" -coverprofile="$profile" > /dev/null
+    elif [ "$pkg" = "./ai/internal/sse" ]; then
+        go test ./ai/ui/agui ./ai/ui/vercel -coverpkg="$pkg" -coverprofile="$profile" > /dev/null
     elif [ "$pkg" = "./ai/internal/compaction" ]; then
         go test ./ai/models/anthropic ./ai/models/openai -coverpkg="$pkg" -coverprofile="$profile" > /dev/null
     elif [ "$pkg" = "./ai/internal/thinking" ]; then

@@ -3,6 +3,7 @@ package ai
 import (
 	"net/url"
 	"strconv"
+	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -153,4 +154,58 @@ func telemetryRequestParameters(params ModelRequestParams, includeContent bool) 
 		"instruction_parts": parts,
 	}
 	return telemetryJSON(value)
+}
+
+// systemInstructionAttributes records one text part per non-blank instruction and, for parts that
+// carry identities, who contributed each one. Identities hold no content, so they are always recorded.
+func systemInstructionAttributes(
+	parts []InstructionPart, identified, includeContent bool, properties map[string]any,
+) []attribute.KeyValue {
+	texts := make([]map[string]any, 0, len(parts))
+	identities := make([]map[string]any, 0, len(parts))
+	for _, part := range parts {
+		if strings.TrimSpace(part.Content) == "" {
+			continue
+		}
+		texts = append(texts, map[string]any{"type": "text", "content": part.Content})
+		identities = append(identities, instructionIdentity(part))
+	}
+	if len(texts) == 0 {
+		return nil
+	}
+	var attributes []attribute.KeyValue
+	if includeContent {
+		attributes = append(attributes, attribute.String("gen_ai.system_instructions", telemetryJSON(texts)))
+		properties["gen_ai.system_instructions"] = map[string]any{"type": "array"}
+	}
+	if identified {
+		attributes = append(attributes, attribute.String("pydantic_ai.instructions", telemetryJSON(identities)))
+		properties["pydantic_ai.instructions"] = map[string]any{"type": "array"}
+	}
+	return attributes
+}
+
+func instructionIdentity(part InstructionPart) map[string]any {
+	identity := map[string]any{"source": nil, "name": nil, "dynamic": part.Dynamic}
+	if part.ID == nil {
+		return identity
+	}
+	source := map[string]any{"kind": string(part.ID.Source.Kind)}
+	if part.ID.Source.ID != "" {
+		source["id"] = part.ID.Source.ID
+	}
+	identity["source"] = source
+	if part.ID.Name != "" {
+		identity["name"] = part.ID.Name
+	}
+	return identity
+}
+
+// requestInstructionParts returns the parts a request sent, or its joined instructions as one
+// unidentified part when it carries no parts, as a direct request may.
+func requestInstructionParts(params ModelRequestParams) ([]InstructionPart, bool) {
+	if params.InstructionParts != nil {
+		return params.InstructionParts, true
+	}
+	return []InstructionPart{{Content: params.Instructions}}, false
 }

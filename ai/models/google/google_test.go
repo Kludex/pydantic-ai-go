@@ -1033,6 +1033,35 @@ func TestGoogleWebSearchGroundingMetadata(t *testing.T) {
 	}
 }
 
+func TestGoogleWebSearchUsage(t *testing.T) {
+	search := `{"toolCall":{"toolType":"GOOGLE_SEARCH_WEB","args":{"queries":["Go","Go"," ",1,"Go news"]}}},` +
+		`{"toolCall":{"toolType":"GOOGLE_SEARCH_WEB","args":{"queries":"Go"}}},` +
+		`{"toolCall":{"toolType":"URL_CONTEXT","args":{"queries":["other"]}}}`
+	grounding := `"groundingMetadata":{"webSearchQueries":["Go"],"groundingChunks":[{"web":{"uri":"https://go.dev"}}]}`
+	for name, test := range map[string]struct {
+		model, body   string
+		queries, paid int
+	}{
+		"tool calls without grounding":          {"gemini-3-flash", `{"candidates":[{"content":{"parts":[` + search + `]}}]}`, 2, 2},
+		"grounding wins over tool calls":        {"gemini-3-flash", `{"candidates":[{"content":{"parts":[` + search + `]},` + grounding + `}]}`, 1, 1},
+		"per-prompt billing ignores tool calls": {"gemini-2.5-flash", `{"candidates":[{"content":{"parts":[` + search + `]}}]}`, 0, 0},
+		"per-prompt billing with a source":      {"gemini-2.5-flash", `{"candidates":[{"content":{"parts":[{"text":"x"}]},` + grounding + `}]}`, 1, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			model := newNamedServer(t, test.model, func(response http.ResponseWriter, _ *http.Request) {
+				_, _ = response.Write([]byte(test.body))
+			})
+			response, err := model.Request(t.Context(), nil, ai.ModelRequestParams{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := response.Usage.Details; got["web_search_requests"] != test.queries || got["web_searches"] != test.paid {
+				t.Fatalf("usage details = %#v", got)
+			}
+		})
+	}
+}
+
 func TestGoogleExplicitWebSearchSources(t *testing.T) {
 	grounding := `"groundingMetadata":{"webSearchQueries":["Go news"],"groundingChunks":[{"web":{"uri":"https://go.dev/blog","title":"Go Blog"}}]}`
 	responses := []string{

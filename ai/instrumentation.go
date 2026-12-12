@@ -444,14 +444,10 @@ func (request *instrumentedRequest) finish(
 		if request.model.includeModelRequestParameters {
 			properties["model_request_parameters"] = map[string]any{"type": "object"}
 		}
-		if request.model.includeContent && request.params.Instructions != "" {
-			attributes = append(attributes, attribute.String(
-				"gen_ai.system_instructions", telemetryJSON([]map[string]any{{
-					"type": "text", "content": request.params.Instructions,
-				}}),
-			))
-			properties["gen_ai.system_instructions"] = map[string]any{"type": "array"}
-		}
+		parts, identified := requestInstructionParts(request.params)
+		attributes = append(attributes, systemInstructionAttributes(
+			parts, identified, request.model.includeContent, properties,
+		)...)
 		attributes = append(attributes, attribute.String(
 			"logfire.json_schema", telemetryJSON(map[string]any{"type": "object", "properties": properties}),
 		))

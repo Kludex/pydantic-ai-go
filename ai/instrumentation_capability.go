@@ -67,24 +67,28 @@ type instrumentationRunStateKey struct{}
 type instrumentationRunState struct {
 	mu               sync.Mutex
 	lastInstructions string
+	lastParts        []InstructionPart
+	identified       bool
 	observed         bool
 	variable         bool
 }
 
-func (state *instrumentationRunState) observe(instructions string) {
+func (state *instrumentationRunState) observe(params ModelRequestParams) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	if state.observed && state.lastInstructions != instructions {
+	if state.observed && state.lastInstructions != params.Instructions {
 		state.variable = true
 	}
-	state.lastInstructions = instructions
+	state.lastInstructions = params.Instructions
+	state.lastParts, state.identified = requestInstructionParts(params)
+	state.lastParts = cloneInstructionParts(state.lastParts)
 	state.observed = true
 }
 
-func (state *instrumentationRunState) snapshot() (instructions string, observed, variable bool) {
+func (state *instrumentationRunState) snapshot() (parts []InstructionPart, identified, observed, variable bool) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	return state.lastInstructions, state.observed, state.variable
+	return state.lastParts, state.identified, state.observed, state.variable
 }
 
 func hasInstrumentationCapability(capabilities []Capability) bool {
@@ -165,9 +169,9 @@ func (instrumentation *Instrumentation) WrapRun(
 			"pydantic_ai.all_messages": map[string]any{"type": "array"},
 			"final_result":             map[string]any{"type": "object"},
 		}
-		instructions, observedInstructions, variableInstructions := runState.snapshot()
+		instructionParts, identified, observedInstructions, variableInstructions := runState.snapshot()
 		if !observedInstructions {
-			instructions = latestTelemetryInstructions(messages)
+			instructionParts = []InstructionPart{{Content: latestTelemetryInstructions(messages)}}
 		}
 		if variableInstructions {
 			span.SetAttributes(attribute.Bool("pydantic_ai.variable_instructions", true))
@@ -179,13 +183,10 @@ func (instrumentation *Instrumentation) WrapRun(
 		if info.Metadata() != nil {
 			properties["metadata"] = map[string]any{"type": "array"}
 		}
+		span.SetAttributes(systemInstructionAttributes(
+			instructionParts, identified, instrumentation.runtime.includeContent, properties,
+		)...)
 		if instrumentation.runtime.includeContent {
-			if instructions != "" {
-				span.SetAttributes(attribute.String("gen_ai.system_instructions", telemetryJSON([]map[string]any{{
-					"type": "text", "content": instructions,
-				}})))
-				properties["gen_ai.system_instructions"] = map[string]any{"type": "array"}
-			}
 			if err == nil {
 				final := outcome.Output
 				if outcome.Deferred != nil {
@@ -213,7 +214,7 @@ func (instrumentation *Instrumentation) WrapModelRequest(
 	next ModelRequestFunc,
 ) (*ModelResponse, error) {
 	if state, ok := ctx.Value(instrumentationRunStateKey{}).(*instrumentationRunState); ok {
-		state.observe(params.Instructions)
+		state.observe(params)
 	}
 	if modelRequestSpanActive(ctx) {
 		return next(ctx, messages, params)

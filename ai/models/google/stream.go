@@ -85,6 +85,8 @@ func (m *Model) eventStream(
 		blockReasonMessage := ""
 		var safetyRatings []map[string]any
 		var groundingMetadata map[string]any
+		grounded := false
+		toolCallSearches := map[string]bool{}
 		var urlContextMetadata map[string]any
 		webFetchEmitted := false
 		fileSearchEmitted := false
@@ -125,7 +127,9 @@ func (m *Model) eventStream(
 			if chunk.ModelVersion != "" {
 				modelName = chunk.ModelVersion
 			}
-			chunkUsage := chunk.usage(modelName)
+			chunkUsage, chunkGrounded := chunk.groundingUsage(modelName)
+			grounded = grounded || chunkGrounded
+			chunk.addToolCallSearchQueries(toolCallSearches)
 			if chunk.UsageMetadata.hasTokens() {
 				usage = hopUsage.Clone()
 				usage.Add(chunkUsage)
@@ -451,6 +455,9 @@ func (m *Model) eventStream(
 		}
 		if len(providerDetails) == 0 {
 			providerDetails = nil
+		}
+		if !grounded && !searchBilledPerPrompt(modelName) {
+			setWebSearchUsage(&usage, toolCallSearches, false, false)
 		}
 		var merged ai.ModelResponse
 		if hop > 0 {

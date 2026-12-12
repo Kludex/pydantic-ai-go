@@ -906,3 +906,47 @@ func TestInstrumentationCapabilitySpanMetadataKeys(t *testing.T) {
 		t.Fatalf("missing spans: %v", names)
 	}
 }
+
+func TestInstrumentationRecordsEachInstructionAndItsSource(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	t.Cleanup(func() { _ = provider.Shutdown(t.Context()) })
+	model := fakes.NewFunctionModel(func(context.Context, []ai.ModelMessage, ai.ModelRequestParams) (*ai.ModelResponse, error) {
+		return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "done"}}}, nil
+	})
+	for _, include := range []bool{true, false} {
+		exporter.Reset()
+		agent := ai.NewAgent[struct{}, string](model,
+			ai.WithInstructions("Be brief."),
+			ai.WithCapabilities(
+				ai.NewInstrumentation(ai.WithInstrumentationTracerProvider(provider), ai.WithInstrumentationContent(include)),
+				identifiedInstructionCapability{id: "policy", static: []ai.InstructionPart{
+					{Content: "Cite sources.", Name: "citations"}, {Content: "  "},
+				}},
+			),
+		)
+		agent.AddInstructionsFunc(func(context.Context, *ai.RunContext[struct{}]) (string, error) { return "Today.", nil })
+		if _, err := agent.Run(t.Context(), "hi", struct{}{}); err != nil {
+			t.Fatal(err)
+		}
+		const identities = `[{"dynamic":false,"name":null,"source":{"kind":"agent"}},` +
+			`{"dynamic":false,"name":"citations","source":{"id":"policy","kind":"capability"}},` +
+			`{"dynamic":true,"name":null,"source":null}]`
+		const texts = `[{"content":"Be brief.","type":"text"},{"content":"Cite sources.","type":"text"},` +
+			`{"content":"Today.","type":"text"}]`
+		spans := exporter.GetSpans()
+		if len(spans) != 2 {
+			t.Fatalf("unexpected spans: %+v", spans)
+		}
+		for _, span := range spans {
+			attributes := instrumentationSpanAttributes(span.Attributes)
+			schema, _ := attributes["logfire.json_schema"].(string)
+			if attributes["pydantic_ai.instructions"] != identities || !strings.Contains(schema, `"pydantic_ai.instructions"`) {
+				t.Fatalf("%s identities = %v, schema %s", span.Name, attributes["pydantic_ai.instructions"], schema)
+			}
+			if got, recorded := attributes["gen_ai.system_instructions"]; include && got != texts || !include && recorded {
+				t.Fatalf("%s instructions with content %v = %v", span.Name, include, got)
+			}
+		}
+	}
+}

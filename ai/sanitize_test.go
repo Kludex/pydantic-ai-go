@@ -274,13 +274,16 @@ func TestSanitizeMessagesDropsProviderFileURLs(t *testing.T) {
 		"https://Storage.GoogleAPIs.com/bucket/report.pdf",
 		"//storage.googleapis.com/bucket/report.pdf",
 		"bucket/report.pdf",
+		"https://www.youtube.com/watch?v=lCdaVNyHtjU",
+		"https://youtu.be/lCdaVNyHtjU",
+		"https://music.YouTube.com./watch?v=lCdaVNyHtjU",
 	}
 	publicURLs := []string{
 		"https://example.com/report.pdf",
 		"http://example.com/report.pdf",
 		"https://generativelanguage.googleapis.com.example.com/v1beta/files/abc123",
 		"https://b\u00fccher.example/report.pdf",
-		"https://www.youtube.com/watch?v=lCdaVNyHtjU",
+		"https://notyoutube.com/watch?v=lCdaVNyHtjU",
 	}
 	positions := map[string]func(ai.DocumentURL) []ai.ModelMessage{
 		"user prompt": func(file ai.DocumentURL) []ai.ModelMessage {

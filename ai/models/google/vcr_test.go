@@ -212,6 +212,9 @@ func TestRecordedGemini3SearchWithFunction(t *testing.T) {
 	if len(calls) != 1 || !reflect.DeepEqual(calls, returns) {
 		t.Fatalf("function call IDs %v do not pair with returns %v", calls, returns)
 	}
+	if usage := result.Usage(); usage.Details["web_search_requests"] != 1 || usage.Details["web_searches"] != 1 {
+		t.Fatalf("searches without grounding metadata were not counted: %#v", usage.Details)
+	}
 	var replayed bool
 	for _, part := range modelParts(t, log.bodies[1]) {
 		if response, ok := part["toolResponse"].(map[string]any); ok && response["id"] == returned.ToolCallID {

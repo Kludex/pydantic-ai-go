@@ -44,6 +44,25 @@ func collectGoogleStream(
 	return events, nil
 }
 
+func TestGoogleStreamWebSearchUsageFromToolCalls(t *testing.T) {
+	call := func(query string) string {
+		return `{"candidates":[{"content":{"parts":[{"toolCall":{"toolType":"GOOGLE_SEARCH_WEB","args":{"queries":["` +
+			query + `"]}}}]}}]}`
+	}
+	model := newNamedServer(t, "gemini-3-flash", googleSSE(t, []string{
+		call("Go"), call("Go"), call("Go news"),
+		`{"candidates":[{"content":{"parts":[{"text":"done"}]}}],"usageMetadata":{"promptTokenCount":1}}`,
+	}))
+	events, err := collectGoogleStream(t, model, ai.ModelRequestParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := events[len(events)-1].(ai.FinishEvent).Usage
+	if usage.Details["web_search_requests"] != 2 || usage.Details["web_searches"] != 2 || usage.InputTokens != 1 {
+		t.Fatalf("unexpected streamed search usage: %#v", usage)
+	}
+}
+
 func TestGoogleStreamWebSearchGroundingMetadata(t *testing.T) {
 	grounding := `"groundingMetadata":{"webSearchQueries":["Go news"],"groundingChunks":[{"web":{"uri":"https://go.dev","title":"Go"}}]}`
 	model := newServer(t, googleSSE(t, []string{

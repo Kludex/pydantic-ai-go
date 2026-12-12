@@ -280,3 +280,32 @@ func TestDeferredResultsEventCanStopStream(t *testing.T) {
 		t.Fatalf("stopped inline stream should have no result: %+v", stream.Result())
 	}
 }
+
+func TestDeferredHandlerApprovalsCountAgainstToolCallLimit(t *testing.T) {
+	one := 1
+	model := fakes.NewFunctionModel(func(context.Context, []ai.ModelMessage, ai.ModelRequestParams) (*ai.ModelResponse, error) {
+		return &ai.ModelResponse{Parts: []ai.ResponsePart{
+			ai.ToolCallPart{ToolName: "approval", ToolCallID: "first", Args: json.RawMessage(`{}`)},
+			ai.ToolCallPart{ToolName: "approval", ToolCallID: "second", Args: json.RawMessage(`{}`)},
+		}}, nil
+	})
+	handler := ai.DeferredToolHandlerFunc(func(
+		context.Context, *ai.RunInfo, ai.DeferredToolRequests,
+	) (*ai.DeferredToolResults, error) {
+		return &ai.DeferredToolResults{Approvals: map[string]ai.ToolApproval{
+			"first": ai.ApproveTool(), "second": ai.ApproveTool(),
+		}}, nil
+	})
+	executed := 0
+	agent := ai.NewAgent[deps, string](model,
+		ai.WithCapabilities(handler), ai.WithUsageLimits(ai.UsageLimits{ToolCallLimit: &one}),
+	)
+	ai.AddSimpleTool(agent, "approval", func(context.Context, struct{}) (string, error) {
+		executed++
+		return "ran", nil
+	}, ai.WithApprovalRequired())
+	_, err := agent.Run(t.Context(), "go", deps{})
+	if !errors.Is(err, ai.ErrUsageLimitExceeded) || executed != 0 {
+		t.Fatalf("inline approvals ran past the tool call limit: executed=%d err=%v", executed, err)
+	}
+}

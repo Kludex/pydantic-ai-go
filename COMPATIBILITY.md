@@ -165,6 +165,12 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `fe15d631e582627c3cfc1f7b61c6d8e25925b5cb` | `Instrumentation` records `pydantic_ai.approval.decision` span events; Go has no `answered_by` attribute or durable replay state to read |
 | `dfbd1bfdb915ecb914d18ec6fcee4f5085834c34` | `WithInstrumentationSpanMetadataKeys` records chosen run metadata keys on run, model request, tool, and output function spans |
 | `79c24a0ce7e8b2218a2196bdf818ea15f059efb2` | Trace messages mark a `ToolAvailabilityDeltaPart` with `kind`; Go has no settings or capability-load delta parts |
+| `d436dee7480fcbb109f710a3eff9c6a0c4328173` | `gpt-6.3-astra` always reasons and rejects Chat tools while reasoning; Go has no `reasoning.mode` or stable-instructions-as-input setting to gate |
+| `ca91b246d041c456d43b063fd471c1ae8a4cb480` | OpenAI Chat and Responses send `tool_choice: auto` for Muse models on the `openai` provider |
+| `ec987267f2321683e21749bf049398d0e1edbb32` | `SanitizeMessages` drops YouTube URLs unless `AllowUploadedFiles` is set |
+| `d33b248c133a0aeeaff4aa459c44e64b4aaaeeaf` | Google counts `web_search` tool-call queries when a Gemini 3 response has no grounding metadata, in static and streamed responses |
+| `2b20c9307237886a9174f199ddb8c7bdcd21db65` | AG-UI and Vercel AI `Handler` streams send `: keepalive` comments after `KeepaliveInterval`, 15 seconds by default |
+| `62a16cb75649b34f0df6c2aee4f38602b529a13c` | `gen_ai.system_instructions` holds one text part per instruction, and `pydantic_ai.instructions` records each one's source, name, and dynamic flag; Go MCP toolsets take explicit IDs, so no URL-derived toolset ID is withheld |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

@@ -4,6 +4,7 @@ package vercel
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
 )
@@ -244,4 +245,7 @@ type Config struct {
 	AllowedContentTypes []string
 	// DisableContentTypeCheck skips the default JSON media-type check when another CSRF control protects the route.
 	DisableContentTypeCheck bool
+	// KeepaliveInterval is how long Handler's stream may stay quiet before it sends a ": keepalive" comment,
+	// so proxies and load balancers keep the connection open. Zero defaults to 15 seconds; negative sends none.
+	KeepaliveInterval time.Duration
 }

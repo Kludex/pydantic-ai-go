@@ -23,6 +23,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 - `ai.WithInstrumentationSpanMetadataKeys` records chosen run metadata keys on the run span and each of its model request, tool, and output function spans as `pydantic_ai.run.metadata.<key>` attributes.
 - `Instrumentation` records each deferred approval decision as a `pydantic_ai.approval.decision` span event: on the approved call's `execute_tool` span, or on the run span for a denied call.
 - Trace messages mark a `ToolAvailabilityDeltaPart` with `kind: "tool-availability-delta"`, so a viewer does not read it as a system prompt.
+- `agui.Config.KeepaliveInterval` and `vercel.Config.KeepaliveInterval` make `Handler` send a `: keepalive` SSE comment after 15 seconds without an event, so proxies and load balancers keep a quiet run's connection open. A negative interval sends none.
+- Instrumentation records `pydantic_ai.instructions` on run and model request spans: the source, name, and dynamic flag of each instruction block, even with content disabled.
+- OpenAI `gpt-6.3-astra` gets the GPT-6 Astra behavior: it always reasons and rejects Chat tools while reasoning.
 
 - `ai.ToolReturnOutcomeSkipped` marks the result of a call the run did not execute because a final result was already processed. The AG-UI adapter carries it across round trips, and MCP sampling does not report it as an error.
 - `openai.ChatCompatibility.SingleSystemMessage` joins leading Chat system messages into one. Crusoe sets it for Qwen models, whose chat template rejects a second leading system message.
@@ -57,6 +60,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 - A Chat stream that misses the finish reason `ChatCompatibility.RequireFinishReason` promises returns `ai.ModelTransportError` instead of `openai.APIError`. Both remain fallback-eligible.
 - On Vercel AI SDK v6+, a tool call the run discarded or a run error interrupted closes with `tool-input-error` instead of `tool-input-available`, so the frontend does not run it through `onToolCall`. The adapter loads such a call's `rawInput`.
 - OpenAI, Azure, and xAI realtime connections skip a tool batch's held-back follow-up `response.create` when nothing joined the conversation since the last one, which made the model repeat its last tool call. A request the caller made is still sent, and a held-back request now goes out before the follow-up to the response that just ended.
+- `SanitizeMessages` also drops client YouTube URLs unless `AllowUploadedFiles` is set, because Google fetches them, with the application's credentials on Vertex AI.
+- `gen_ai.system_instructions` holds one text part per instruction block instead of one joined part.
+- Google counts the web searches of a Gemini 3 response that has `web_search` tool calls but no grounding metadata, as when it searches and then calls a function.
+- `openai.NewModel` and `openai.NewResponsesModel` send `tool_choice: auto` instead of `required` for Meta Muse models on the `openai` provider, as through an OpenAI-compatible gateway, because Meta's API rejects a forced tool choice.
 
 ## [0.8.0] - 2026-11-28
 

@@ -189,7 +189,7 @@ func TestGPT6AlwaysOnThinkingProfile(t *testing.T) {
 	}))
 	defer server.Close()
 	temperature := 0.5
-	for _, name := range []string{"gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra"} {
+	for _, name := range []string{"gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"} {
 		model := openai.NewModel(name, openai.WithBaseURL(server.URL), openai.WithHTTPClient(server.Client()))
 		for _, test := range []struct {
 			settings ai.ModelSettings
@@ -292,6 +292,8 @@ func TestGPT6ChatRejectsToolsWhileReasoning(t *testing.T) {
 		{name: "reasoning cannot be disabled", model: "gpt-6-astra",
 			params: ai.ModelRequestParams{Tools: tools, Settings: disabled}, rejected: true},
 		{name: "GPT-6.2 reasoning cannot be disabled", model: "gpt-6.2-astra",
+			params: ai.ModelRequestParams{Tools: tools, Settings: disabled}, rejected: true},
+		{name: "GPT-6.3 reasoning cannot be disabled", model: "gpt-6.3-astra",
 			params: ai.ModelRequestParams{Tools: tools, Settings: disabled}, rejected: true},
 		{name: "reasoning disabled", model: "gpt-6-sol", params: ai.ModelRequestParams{Tools: tools, Settings: disabled}},
 		{name: "no tools", model: "gpt-6-luna"},
@@ -648,6 +650,41 @@ func TestOutputToolDowngradesUnsupportedRequiredChoice(t *testing.T) {
 	}
 	if len(bodies) != 2 || bodies[0]["tool_choice"] != "auto" || bodies[1]["tool_choice"] != "auto" {
 		t.Fatalf("unsupported required choices were not downgraded: %#v", bodies)
+	}
+}
+
+func TestMuseOnOpenAIProviderDoesNotForceToolChoice(t *testing.T) {
+	var choices []any
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		choices = append(choices, body["tool_choice"])
+		if request.URL.Path == "/responses" {
+			_, _ = response.Write([]byte(`{"id":"response","model":"model","status":"completed","output":[],"usage":{}}`))
+			return
+		}
+		_, _ = response.Write([]byte(`{"choices":[{"message":{"content":"done"}}],"usage":{}}`))
+	}))
+	defer server.Close()
+	options := []openai.Option{openai.WithBaseURL(server.URL), openai.WithHTTPClient(server.Client())}
+	models := []ai.Model{
+		openai.NewModel("meta/muse-spark-1.3", options...),
+		openai.NewResponsesModel("muse-ember-1", options...),
+		openai.NewModel("muse-spark-1.3", append(options, openai.WithProviderName("doubleword"))...),
+		openai.NewModel("gpt-5", options...),
+	}
+	for _, model := range models {
+		_, err := model.Request(t.Context(), nil, ai.ModelRequestParams{
+			OutputTool: &ai.ToolDefinition{Name: "final", Schema: map[string]any{"type": "object"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []any{"auto", "auto", "required", "required"}; !slices.Equal(choices, want) {
+		t.Fatalf("tool choices = %#v, want %#v", choices, want)
 	}
 }
 

@@ -90,12 +90,13 @@ func (state *messageSanitizer) fileURL(rawURL string, mode FileDownloadMode) (Fi
 	return mode, true, nil
 }
 
-var providerFileHosts = []string{"generativelanguage.googleapis.com", "storage.googleapis.com"}
+// Google fetches YouTube URLs itself, with the application's credentials on Vertex AI.
+var providerFileHosts = []string{"generativelanguage.googleapis.com", "storage.googleapis.com", "youtube.com", "youtu.be"}
 
 var providerFileHostProfile = idna.New(idna.MapForLookup(), idna.VerifyDNSLength(true))
 
 // isProviderFileURL reports whether some model may send the URL for its provider to resolve with the
-// application's credentials: a Gemini Files API or Cloud Storage URL, or one without a scheme or host.
+// application's credentials: a Gemini Files API, Cloud Storage, or YouTube URL, or one without a scheme or host.
 func isProviderFileURL(parsed *url.URL) bool {
 	scheme := strings.ToLower(parsed.Scheme)
 	host := parsed.Hostname()

@@ -264,7 +264,7 @@ func main() {
 `SanitizeMessages` removes values that are unsafe to honor from a browser, API request, or other untrusted source.
 The zero-value options strip system prompts and allow only HTTP and HTTPS file URLs.
 They reset forced downloads, drop provider-hosted file references, strip workspace references, and remove unresolved local tool calls at the end of history.
-Provider-hosted references include `UploadedFile` values and file URLs that a provider resolves with your credentials: Gemini Files API URLs, Cloud Storage URLs on `storage.googleapis.com`, and URLs without a scheme.
+Provider-hosted references include `UploadedFile` values and file URLs that a provider resolves with your credentials: Gemini Files API URLs, Cloud Storage URLs on `storage.googleapis.com`, YouTube URLs, and URLs without a scheme.
 `AllowUploadedFiles` keeps both.
 Keep [workspace references](workspaces.md) server-side and authorize them before passing `WithRunWorkspaceRef`.
 Set `AllowWorkspaceRefs` only for history you already trust.

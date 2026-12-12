@@ -217,6 +217,12 @@ func TestInstrumentedModelRequest(t *testing.T) {
 		!strings.Contains(schema, "model_request_parameters") {
 		t.Fatalf("model request Logfire attributes are incomplete: %+v", attributes)
 	}
+	if attributes["gen_ai.system_instructions"] != `[{"content":"instructions","type":"text"}]` {
+		t.Fatalf("direct request instructions = %v", attributes["gen_ai.system_instructions"])
+	}
+	if _, identified := attributes["pydantic_ai.instructions"]; identified {
+		t.Fatalf("instructions without parts were given identities: %v", attributes["pydantic_ai.instructions"])
+	}
 	for _, fragment := range []string{
 		"system", "spoken input", "aW5wdXQgdm9pY2U=", "plain user prompt", "hello", "c2VjcmV0",
 		"prior-id", "plain retry", "new_tool", `"kind":"tool-availability-delta"`, "history",

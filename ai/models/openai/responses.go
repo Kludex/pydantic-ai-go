@@ -1070,7 +1070,7 @@ func (m *ResponsesModel) buildResponsesPayload(
 		}
 		req.Tools = append(req.Tools, converted)
 		if !params.AllowText {
-			if m.chatCompatibility.DisableRequiredToolChoice ||
+			if m.chatCompatibility.DisableRequiredToolChoice || museOnOpenAIProvider(m.providerName, m.name) ||
 				(m.chatCompatibility.DisableForcedToolChoiceWithThinking && reasoningActive) {
 				req.ToolChoice = "auto"
 			} else {

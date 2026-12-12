@@ -181,6 +181,8 @@ Set the application identity with `WithAgentName` and `WithAgentDescription`. Us
 
 The run span records the agent description, cumulative usage, cost, application metadata from `WithMetadata` or `WithRunMetadata`, and whether formatted instructions changed between requests. Its `logfire.json_schema` describes the recorded run fields. Request spans record provider, model, request settings, response details, tool definitions, messages, usage, cost, and streaming time to first chunk.
 
+Both spans record each instruction block as its own text part in `gen_ai.system_instructions`. `pydantic_ai.instructions` lists who contributed each block, in the same order, as its `source` (`kind` plus `id` for a toolset or capability), `name`, and whether it is `dynamic`. It holds no instruction text, so it is recorded even with content disabled.
+
 Explicit compaction uses `gen_ai.operation.name=compact`. Automatic stateless compaction is a separate child of the run span before the primary request. See [Compact model history](compaction.md).
 
 Output-function spans include the validated model value as their arguments and the converted final value as their result. They use the output-tool name in tool mode and the registered function name in native or prompted mode. Plain validation and output validators do not create output-function spans.

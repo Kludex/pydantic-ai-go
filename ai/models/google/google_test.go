@@ -926,6 +926,35 @@ func TestRequestFunctionCallRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSplitsContentsAtEveryFunctionResponseBoundary(t *testing.T) {
+	var gotBody struct {
+		Contents []map[string]any `json:"contents"`
+	}
+	model := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"ok"}]}}],"usageMetadata":{}}`))
+	})
+	msgs := []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{
+		ai.UserPromptPart{Content: "before"},
+		ai.ToolReturnPart{ToolName: "a", Content: "ok", ToolCallID: "c1"},
+		ai.ToolReturnPart{ToolName: "b", Content: "fine", ToolCallID: "c2"},
+		ai.UserPromptPart{Content: "after"},
+	}}}
+	if _, err := model.Request(t.Context(), msgs, ai.ModelRequestParams{AllowText: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal(gotBody.Contents)
+	want := `[{"parts":[{"text":"before"}],"role":"user"},` +
+		`{"parts":[{"functionResponse":{"id":"c1","name":"a","response":{"result":"ok"}}},` +
+		`{"functionResponse":{"id":"c2","name":"b","response":{"result":"fine"}}}],"role":"user"},` +
+		`{"parts":[{"text":"after"}],"role":"user"}]`
+	if string(got) != want {
+		t.Fatalf("contents = %s", got)
+	}
+}
+
 func TestOutputToolForcesFunctionCalling(t *testing.T) {
 	var gotBody map[string]any
 	model := newServer(t, func(w http.ResponseWriter, r *http.Request) {
@@ -965,7 +994,14 @@ func TestRetryAndSystemParts(t *testing.T) {
 	if _, err := model.Request(t.Context(), msgs, ai.ModelRequestParams{AllowText: true}); err != nil {
 		t.Fatal(err)
 	}
-	parts := gotBody["contents"].([]any)[0].(map[string]any)["parts"].([]any)
+	contents := gotBody["contents"].([]any)
+	if len(contents) != 4 {
+		t.Fatalf("each function response run should get its own content: %v", contents)
+	}
+	var parts []any
+	for _, c := range contents {
+		parts = append(parts, c.(map[string]any)["parts"].([]any)...)
+	}
 	if parts[1].(map[string]any)["functionResponse"] == nil {
 		t.Fatalf("tool retry should be a function response: %v", parts[1])
 	}

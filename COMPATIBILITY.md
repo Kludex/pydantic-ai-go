@@ -171,6 +171,7 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `d33b248c133a0aeeaff4aa459c44e64b4aaaeeaf` | Google counts `web_search` tool-call queries when a Gemini 3 response has no grounding metadata, in static and streamed responses |
 | `2b20c9307237886a9174f199ddb8c7bdcd21db65` | AG-UI and Vercel AI `Handler` streams send `: keepalive` comments after `KeepaliveInterval`, 15 seconds by default |
 | `62a16cb75649b34f0df6c2aee4f38602b529a13c` | `gen_ai.system_instructions` holds one text part per instruction, and `pydantic_ai.instructions` records each one's source, name, and dynamic flag; Go MCP toolsets take explicit IDs, so no URL-derived toolset ID is withheld |
+| `14fe0e18a7ab181c586af65ede1f5e3d29626447` | Gemini requests put each run of function responses in its own user content, apart from other request parts |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

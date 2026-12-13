@@ -1014,7 +1014,21 @@ func (model *Model) convertRequest(ctx context.Context, m ai.ModelRequest) ([]co
 			return nil, fmt.Errorf("google: unknown request part type %T", p)
 		}
 	}
-	return []content{{Role: "user", Parts: parts}}, nil
+	return splitFunctionResponses(parts), nil
+}
+
+// splitFunctionResponses gives function responses their own contents because Gemini reads a
+// content holding a functionResponse as model-authored, even with role user.
+func splitFunctionResponses(parts []part) []content {
+	contents := []content{{Role: "user"}}
+	for i, p := range parts {
+		if i > 0 && (parts[i-1].FunctionResponse != nil) != (p.FunctionResponse != nil) {
+			contents = append(contents, content{Role: "user"})
+		}
+		last := &contents[len(contents)-1]
+		last.Parts = append(last.Parts, p)
+	}
+	return contents
 }
 
 func (model *Model) convertResponse(m ai.ModelResponse) ([]content, error) {

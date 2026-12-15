@@ -924,7 +924,7 @@ The OpenRouter model supports native web search and advisor declarations. OpenRo
 
 `VideoURL` and inline `video/*` binary content use OpenRouter's `video_url` extension. `DocumentURL` uses OpenRouter's remote file support. Audio URLs are downloaded before they are sent. See [Multimodal input](multimodal.md) for safe forced downloads.
 
-Use `openrouter.Settings` for fallback models, provider routing, presets, context transforms, reasoning, extended usage, and prompt caching. `CacheInstructions`, `CacheMessages`, and `CacheToolDefinitions` add explicit cache boundaries only for supported downstream providers. Anthropic receives the selected TTL and keeps a static instruction boundary before dynamic instructions. Gemini receives message or stable-instruction boundaries without an unsupported TTL. Other routed providers ignore these settings.
+Use `openrouter.Settings` for fallback models, provider routing, presets, context transforms, reasoning, extended usage, and prompt caching. `CacheInstructions`, `CacheMessages`, and `CacheToolDefinitions` add explicit cache boundaries only for supported downstream providers. Anthropic receives the selected TTL and keeps a static instruction boundary before dynamic instructions. Gemini receives message or stable-instruction boundaries without an unsupported TTL. OpenAI GPT-5.6 and GPT-6 routes receive message or stable-instruction boundaries without a TTL, which OpenRouter turns into OpenAI breakpoints, and keep at most four so the instruction boundary is never the one OpenAI drops. Other routed providers ignore these settings.
 
 `Settings.Build` validates conflicts with `ExtraBody` and returns a detached `ModelSettings` snapshot.
 

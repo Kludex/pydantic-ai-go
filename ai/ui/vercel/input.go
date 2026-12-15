@@ -34,6 +34,7 @@ func validateTrigger(trigger string) error {
 func prepareInput(
 	input RequestData, options ai.MessageSanitizationOptions,
 ) (ai.UserPromptPart, []ai.ModelMessage, ai.MessageSanitizationReport, error) {
+	options.StripProviderPartState = true
 	if err := validateTrigger(input.Trigger); err != nil {
 		return ai.UserPromptPart{}, nil, ai.MessageSanitizationReport{}, err
 	}

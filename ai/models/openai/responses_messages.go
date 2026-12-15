@@ -81,6 +81,7 @@ type responsesMessageConverter struct {
 	strictSupport             bool
 	phaseSupport              bool
 	promptCacheBreakpoints    bool
+	audioInput                bool
 	responsesReasoningContent bool
 	storeDisabled             bool
 	systemRole                string
@@ -106,7 +107,7 @@ func (c *responsesMessageConverter) convertRequest(message ai.ModelRequest) ([]r
 		case ai.SystemPromptPart:
 			out = append(out, responsesInput{Role: c.systemRole, Content: part.Content})
 		case ai.UserPromptPart:
-			content, err := responsesUserContent(c.ctx, part, c.providerName, c.promptCacheBreakpoints)
+			content, err := responsesUserContent(c.ctx, part, c.providerName, c.promptCacheBreakpoints, c.audioInput)
 			if err != nil {
 				return nil, err
 			}
@@ -151,7 +152,7 @@ func (c *responsesMessageConverter) convertRequest(message ai.ModelRequest) ([]r
 }
 
 func responsesUserContent(
-	ctx context.Context, prompt ai.UserPromptPart, providerName string, promptCacheBreakpoints bool,
+	ctx context.Context, prompt ai.UserPromptPart, providerName string, promptCacheBreakpoints, audioInput bool,
 ) (any, error) {
 	if len(prompt.Contents) == 0 {
 		return prompt.Content, nil
@@ -190,6 +191,14 @@ func responsesUserContent(
 				Type: "input_image", ImageURL: imageURL, Detail: imageDetail(item.VendorMetadata),
 			})
 		case ai.AudioURL:
+			if audioInput {
+				audio, err := responsesAudioURL(ctx, item)
+				if err != nil {
+					return nil, err
+				}
+				content = append(content, audio)
+				continue
+			}
 			file, err := responsesFileURL(ctx, item.URL, item.ResolvedMediaType, item.ForceDownload)
 			if err != nil {
 				return nil, err
@@ -211,6 +220,13 @@ func responsesUserContent(
 				})
 				continue
 			}
+			if audioInput && isAudioMediaType(item.MediaType) {
+				if err := checkResponsesAudio(item.MediaType); err != nil {
+					return nil, err
+				}
+				content = append(content, responsesInputContent{Type: "input_audio", AudioURL: dataURI})
+				continue
+			}
 			if isAudioMediaType(item.MediaType) || isVideoMediaType(item.MediaType) {
 				return nil, fmt.Errorf("openai: Responses does not support inline %s input", item.MediaType)
 			}
@@ -225,7 +241,14 @@ func responsesUserContent(
 			if item.ProviderName != providerName {
 				return nil, fmt.Errorf("openai: uploaded file %q belongs to provider %q", item.FileID, item.ProviderName)
 			}
-			if strings.HasPrefix(strings.ToLower(item.ResolvedMediaType()), "image/") {
+			mediaType := strings.ToLower(item.ResolvedMediaType())
+			switch {
+			case audioInput && isAudioMediaType(mediaType):
+				if err := checkResponsesAudio(mediaType); err != nil {
+					return nil, err
+				}
+				content = append(content, responsesInputContent{Type: "input_audio", FileID: item.FileID})
+			case strings.HasPrefix(mediaType, "image/"):
 				detail, _ := item.VendorMetadata["detail"].(string)
 				if detail == "" {
 					detail = "auto"
@@ -233,7 +256,7 @@ func responsesUserContent(
 				content = append(content, responsesInputContent{
 					Type: "input_image", FileID: item.FileID, Detail: detail,
 				})
-			} else {
+			default:
 				content = append(content, responsesInputContent{Type: "input_file", FileID: item.FileID})
 			}
 		default:
@@ -241,6 +264,40 @@ func responsesUserContent(
 		}
 	}
 	return content, nil
+}
+
+// Raw PCM needs a sample rate that a file does not carry.
+var responsesAudioMediaTypes = []string{"audio/wav", "audio/mpeg", "audio/mp4", "audio/webm", "audio/ogg"}
+
+func checkResponsesAudio(mediaType string) error {
+	if !slices.Contains(responsesAudioMediaTypes, strings.ToLower(mediaType)) {
+		return fmt.Errorf("openai: Responses cannot read %s audio", mediaType)
+	}
+	return nil
+}
+
+// input_audio takes data URLs only, so an audio URL is always downloaded.
+func responsesAudioURL(ctx context.Context, item ai.AudioURL) (responsesInputContent, error) {
+	if err := item.ForceDownload.Validate(); err != nil {
+		return responsesInputContent{}, err
+	}
+	if mediaType, err := item.ResolvedMediaType(); err == nil {
+		if err := checkResponsesAudio(mediaType); err != nil {
+			return responsesInputContent{}, err
+		}
+	}
+	mode := item.ForceDownload
+	if mode == ai.FileDownloadNever {
+		mode = ai.FileDownloadSafe
+	}
+	downloaded, err := downloadFileContent(ctx, item.URL, item.ResolvedMediaType, mode)
+	if err != nil {
+		return responsesInputContent{}, err
+	}
+	if err := checkResponsesAudio(downloaded.mediaType); err != nil {
+		return responsesInputContent{}, err
+	}
+	return responsesInputContent{Type: "input_audio", AudioURL: downloaded.dataURI}, nil
 }
 
 func responsesFileURL(

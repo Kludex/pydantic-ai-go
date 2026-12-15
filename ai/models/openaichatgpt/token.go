@@ -65,10 +65,15 @@ func RefreshCredentials(ctx context.Context, client *http.Client, credentials Cr
 }
 
 func postToken(ctx context.Context, client *http.Client, form url.Values) (tokenResponse, error) {
+	if client == nil {
+		return tokenResponse{}, &CredentialsRefreshError{err: errors.New("HTTP client must not be nil")}
+	}
 	request, _ := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	response, err := client.Do(request)
+	noRedirects := *client
+	noRedirects.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	response, err := noRedirects.Do(request)
 	if err != nil {
 		return tokenResponse{}, &CredentialsRefreshError{err: err}
 	}

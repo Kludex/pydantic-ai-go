@@ -316,7 +316,13 @@ func (model *Model) prepareParams(
 		if strings.HasPrefix(routedModel, "gpt-5.6") || strings.HasPrefix(routedModel, "gpt-6-astra") ||
 			strings.HasPrefix(routedModel, "gpt-6-sol") || strings.HasPrefix(routedModel, "gpt-6-luna") ||
 			strings.HasPrefix(routedModel, "gpt-6.1-sol") {
-			cache.ExplicitMarkerStyle = openai.ChatPromptCacheMarkerBreakpoint
+			// OpenRouter turns cache_control into OpenAI breakpoints, without a TTL. OpenAI keeps only a
+			// request's last four, which would drop the instruction breakpoint first.
+			cache = openai.ChatPromptCache{
+				InstructionsTTL:     string(cacheSettings[cacheInstructionsKey]),
+				MessagesTTL:         string(cacheSettings[cacheMessagesKey]),
+				ExplicitMarkerStyle: openai.ChatPromptCacheMarkerControl, MaxPoints: 4,
+			}
 		}
 	}
 	cache.RequestScopedTail = scopedTail

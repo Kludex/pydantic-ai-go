@@ -165,7 +165,7 @@ func marshalMessage(m ModelMessage) ([]byte, error) {
 	case ModelResponse:
 		w := wireResponse{
 			Kind: "response", ModelName: msg.ModelName, ProviderName: msg.ProviderName,
-			ProviderURL: msg.ProviderURL, ProviderDetails: msg.ProviderDetails,
+			ProviderURL: redactProviderURL(msg.ProviderURL), ProviderDetails: msg.ProviderDetails,
 			ProviderResponseID: msg.ProviderResponseID, FinishReason: msg.FinishReason,
 			RunID: msg.RunID, ConversationID: msg.ConversationID, Metadata: msg.Metadata, State: msg.State,
 			WorkspaceRef: msg.WorkspaceRef, FailedAttempts: marshalModelRequestAttempts(msg.FailedAttempts),
@@ -369,7 +369,7 @@ func unmarshalMessage(data []byte) (ModelMessage, error) {
 			providerResponseID = w.VendorID
 		}
 		msg := ModelResponse{
-			ModelName: w.ModelName, ProviderName: w.ProviderName, ProviderURL: w.ProviderURL,
+			ModelName: w.ModelName, ProviderName: w.ProviderName, ProviderURL: redactProviderURL(w.ProviderURL),
 			ProviderDetails: providerDetails, ProviderResponseID: providerResponseID,
 			FinishReason: w.FinishReason, RunID: w.RunID, ConversationID: w.ConversationID,
 			Metadata: w.Metadata, State: w.State, WorkspaceRef: w.WorkspaceRef,

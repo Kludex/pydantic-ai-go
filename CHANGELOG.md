@@ -39,9 +39,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Thi
 - Local keyword tool search matches words in any script, so queries such as `прогноз` or `接口` find their tools.
 - Bedrock Converse drops sampling settings and caches for 30 minutes on GPT-6.2 Sol and Astra.
 - The AG-UI adapter keeps a caller-set `Identifier` on multimodal content across round trips, and loads native tool returns ahead of the function calls that follow their native call.
+- `MessageSanitizationOptions.StripProviderPartState` drops the provider state on response parts: native tool calls and returns, except a paired native tool search, part provider IDs, and unlisted `ProviderDetails` keys.
+- OpenAI Responses sends `gpt-6.3-astra` audio as `input_audio`.
 
 ### Changed
 
+- The AG-UI and Vercel AI adapters always set `StripProviderPartState`, so client-held history no longer carries native tool parts or provider item IDs into a request.
+- `MarshalMessages` and `UnmarshalMessages` drop user info from `provider_url` and replace each query value with `REDACTED-` and a short digest.
+- `openai.ChatCompatibility.SingleSystemMessage` also sends later system prompts as `<system>`-tagged user text.
+- OpenRouter OpenAI GPT-5.6 and GPT-6 routes send `cache_control` instead of `prompt_cache_breakpoint`, take `CacheInstructions` and `CacheMessages`, and keep at most four breakpoints.
+- `openaicodex` and `openaichatgpt` token requests do not follow redirects.
 - `UsageLimits.OutputTokenLimit` is also checked before each request, so output usage a run carries over the limit stops it before the next request is sent.
 - Anthropic and OpenAI Responses restate the current instructions after the first request that follows a provider compaction, so an instruction changed since the compaction wins over the one it carries.
 - Anthropic lowers a thinking budget picked from a level to `MaxTokens - 4096`, at least 1024, when an explicit `MaxTokens` is at or below it on Claude models. The Claude API rejects such requests.

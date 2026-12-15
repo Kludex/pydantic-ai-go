@@ -28,6 +28,7 @@ func PrepareInput(
 func prepareInput(
 	input RunAgentInput, options ai.MessageSanitizationOptions, preserveFileData bool,
 ) (ai.UserPromptPart, []ai.ModelMessage, ai.MessageSanitizationReport, error) {
+	options.StripProviderPartState = true
 	messages, err := convertMessages(input.Messages, preserveFileData)
 	if err != nil {
 		return ai.UserPromptPart{}, nil, ai.MessageSanitizationReport{}, err
@@ -55,6 +56,7 @@ func prepareInput(
 func prepareRunInput(
 	input RunAgentInput, options ai.MessageSanitizationOptions, preserveFileData bool,
 ) (ai.UserPromptPart, []ai.ModelMessage, *ai.DeferredToolResults, error) {
+	options.StripProviderPartState = true
 	if len(input.Resume) == 0 {
 		prompt, history, _, err := prepareInput(input, options, preserveFileData)
 		return prompt, history, nil, err

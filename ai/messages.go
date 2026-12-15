@@ -120,7 +120,9 @@ type ModelResponse struct {
 	Timestamp time.Time
 	// ProviderName is the durable provider identity.
 	ProviderName string
-	// ProviderURL is the configured provider endpoint.
+	// ProviderURL is the configured provider endpoint. MarshalMessages and
+	// UnmarshalMessages drop its user info and replace each query value with
+	// REDACTED- and a short digest, as PydanticAI records it.
 	ProviderURL string
 	// ProviderDetails contains detached provider-specific response data.
 	ProviderDetails map[string]any

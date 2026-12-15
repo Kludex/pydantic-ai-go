@@ -25,6 +25,15 @@ type MessageSanitizationOptions struct {
 	AllowUploadedFiles bool
 	// AllowWorkspaceRefs trusts client-supplied environment identities. Defaults to false.
 	AllowWorkspaceRefs bool
+	// StripProviderPartState drops the provider state a response's parts carry, which a model sends back
+	// to the provider that produced them. Native tool calls and returns are dropped, except a paired
+	// native tool search, which keeps only its queries, the names of the tools it found, its message, and
+	// Anthropic's strategy. Text, thinking, file, speech, and tool call parts lose their ID, except a thinking
+	// ID that names a kind of thinking, and every ProviderDetails key but phase, tool_plan, type, format,
+	// index, thought_signature, and an extra_content holding only Gemini's thought signature. Thinking
+	// signatures and compaction parts are kept. The AG-UI and Vercel AI adapters always set it, so a later
+	// request does not continue provider state, such as a code execution container, from a client's copy.
+	StripProviderPartState bool
 	// ResolvedToolCallIDs retains trailing local calls that the server is resuming in this request.
 	ResolvedToolCallIDs []string
 }
@@ -106,6 +115,7 @@ type messageSanitizer struct {
 	stripCompactionParts    bool
 	allowUploadedFiles      bool
 	allowWorkspaceRefs      bool
+	stripProviderPartState  bool
 	strippedWorkspaceRefs   int
 	allowedSchemes          map[string]struct{}
 	allowedModes            map[FileDownloadMode]struct{}
@@ -126,7 +136,7 @@ func newMessageSanitizer(options MessageSanitizationOptions) (*messageSanitizer,
 	}
 	state := &messageSanitizer{
 		allowSystemPrompts: options.AllowSystemPrompts, stripCompactionParts: options.StripCompactionParts,
-		allowWorkspaceRefs: options.AllowWorkspaceRefs,
+		allowWorkspaceRefs: options.AllowWorkspaceRefs, stripProviderPartState: options.StripProviderPartState,
 		allowUploadedFiles: options.AllowUploadedFiles, allowedSchemes: make(map[string]struct{}, len(schemes)),
 		allowedModes:        make(map[FileDownloadMode]struct{}, len(options.AllowedFileDownloadModes)),
 		resolvedToolCallIDs: make(map[string]struct{}, len(options.ResolvedToolCallIDs)),

@@ -516,6 +516,7 @@ type responsesInputContent struct {
 	FileID                string                       `json:"file_id,omitempty"`
 	FileURL               string                       `json:"file_url,omitempty"`
 	FileData              string                       `json:"file_data,omitempty"`
+	AudioURL              string                       `json:"audio_url,omitempty"`
 	Filename              string                       `json:"filename,omitempty"`
 	Detail                string                       `json:"detail,omitempty"`
 	PromptCacheBreakpoint *openAIPromptCacheBreakpoint `json:"prompt_cache_breakpoint,omitempty"`
@@ -942,6 +943,7 @@ func (m *ResponsesModel) buildResponsesPayload(
 		strictSupport:             m.strictToolSupport,
 		phaseSupport:              responsesPhaseSupported(m.name, m.phaseSupport),
 		promptCacheBreakpoints:    promptCacheBreakpoints,
+		audioInput:                strings.HasPrefix(m.name, "gpt-6.3-astra"),
 		responsesReasoningContent: m.chatCompatibility.ResponsesReasoningContent,
 		storeDisabled:             params.Settings.ExtraBody["store"] == false,
 		systemRole:                systemRole,

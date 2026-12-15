@@ -237,10 +237,8 @@ func TestPrepareTypedToolHistory(t *testing.T) {
 		}
 	}
 	if instruction.Content != "trusted instruction" || localCall.ToolKind != ai.ToolPartKindToolSearch ||
-		nativeCall.ToolCallID != "native" || nativeCall.ProviderName != "openai" ||
-		nativeCall.ToolKind != ai.ToolPartKindWebSearch || localResult.ToolName != "search_tools" ||
-		localResult.ToolKind != ai.ToolPartKindToolSearch || nativeResult.ToolName != "web_search" ||
-		nativeResult.Outcome != ai.ToolReturnOutcomeDenied || nativeResult.ToolKind != "" {
+		nativeCall.ToolName != "" || localResult.ToolName != "search_tools" ||
+		localResult.ToolKind != ai.ToolPartKindToolSearch || nativeResult.ToolName != "" {
 		t.Fatalf("unexpected typed parts: %#v %#v %#v %#v", localCall, nativeCall, localResult, nativeResult)
 	}
 
@@ -398,8 +396,8 @@ func TestPreserveFileActivities(t *testing.T) {
 	}
 	file := captured[0].(ai.ModelResponse).Parts[0].(ai.FilePart)
 	uploaded := captured[1].(ai.ModelRequest).Parts[0].(ai.UserPromptPart).Contents[0].(ai.UploadedFile)
-	if string(file.Content.Data) != "image" || file.ID != "generated" || file.ProviderName != "openai" ||
-		file.ProviderDetails["detail"] != "value" || file.Content.VendorMetadata["vendor"] != "value" ||
+	if string(file.Content.Data) != "image" || file.ID != "" || file.ProviderName != "openai" ||
+		file.ProviderDetails != nil || file.Content.VendorMetadata["vendor"] != "value" ||
 		uploaded.FileID != "file-1" || uploaded.MediaType != "application/pdf" || uploaded.Identifier != "document" ||
 		uploaded.VendorMetadata["purpose"] != "input" {
 		t.Fatalf("unexpected preserved files: %#v %#v", file, uploaded)
@@ -450,8 +448,8 @@ func TestPrepareReasoningInput(t *testing.T) {
 	response := history[0].(ai.ModelResponse)
 	thinking := response.Parts[0].(ai.ThinkingPart)
 	text := response.Parts[1].(ai.TextPart)
-	if thinking.Content != "thought" || thinking.ID != "thinking-id" || thinking.Signature != "signature" ||
-		thinking.ProviderName != "anthropic" || thinking.ProviderDetails["redacted"] != false || text.Content != "answer" {
+	if thinking.Content != "thought" || thinking.ID != "" || thinking.Signature != "signature" ||
+		thinking.ProviderName != "anthropic" || thinking.ProviderDetails != nil || text.Content != "answer" {
 		t.Fatalf("unexpected reasoning history: %#v", response)
 	}
 }
@@ -1391,13 +1389,19 @@ func TestResumeKeepsLargeNumbers(t *testing.T) {
 	}
 }
 
-func TestPrepareInputKeepsNativeReturnsBeforeFunctionCalls(t *testing.T) {
+func TestPrepareInputDropsClientProviderPartState(t *testing.T) {
 	input := agui.RunAgentInput{Messages: []agui.Message{
 		{ID: "assistant", Role: "assistant", ToolCalls: []agui.ToolCall{
 			{ID: "pyd_ai_builtin|anthropic|native", Function: agui.ToolCallFunction{Name: "web_search", Arguments: `{}`}},
+			{ID: "pyd_ai_builtin|anthropic|search", Function: agui.ToolCallFunction{
+				Name: "tool_search", Arguments: `{"queries":["locate"],"extra":1}`,
+			}, EncryptedValue: `{"pydantic_ai":{"tool_kind":"tool-search"}}`},
 			{ID: "local", Function: agui.ToolCallFunction{Name: "lookup", Arguments: `{}`}},
 		}},
 		{ID: "native-result", Role: "tool", ToolCallID: "pyd_ai_builtin|anthropic|native", Content: "found"},
+		{ID: "search-result", Role: "tool", ToolCallID: "pyd_ai_builtin|anthropic|search",
+			Content:        `{"discovered_tools":[{"name":"lookup","description":"x"}],"message":"Found it.","extra":1}`,
+			EncryptedValue: `{"pydantic_ai":{"tool_kind":"tool-search"}}`},
 		{ID: "local-result", Role: "tool", ToolCallID: "local", Content: "done"},
 		{ID: "user", Role: "user", Content: "continue"},
 	}}
@@ -1409,10 +1413,12 @@ func TestPrepareInputKeepsNativeReturnsBeforeFunctionCalls(t *testing.T) {
 	if len(parts) != 3 {
 		t.Fatalf("unexpected response: %#v", parts)
 	}
-	_, call := parts[0].(ai.NativeToolCallPart)
-	_, result := parts[1].(ai.NativeToolReturnPart)
+	call, _ := parts[0].(ai.NativeToolCallPart)
+	result, _ := parts[1].(ai.NativeToolReturnPart)
 	_, local := parts[2].(ai.ToolCallPart)
-	if !call || !result || !local {
-		t.Fatalf("native return does not follow its call: %#v", parts)
+	content, _ := json.Marshal(result.Content)
+	if call.ToolKind != ai.ToolPartKindToolSearch || string(call.Args) != `{"queries":["locate"]}` ||
+		string(content) != `{"discovered_tools":[{"name":"lookup"}],"message":"Found it."}` || !local {
+		t.Fatalf("unexpected sanitized parts: %#v", parts)
 	}
 }

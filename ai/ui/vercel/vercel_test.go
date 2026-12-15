@@ -228,7 +228,7 @@ func TestPrepareInputMetadata(t *testing.T) {
 		t.Fatalf("unexpected metadata history: prompt=%#v history=%#v", prompt, history)
 	}
 	appResult := history[2].(ai.ModelRequest).Parts[0].(ai.ToolReturnPart)
-	if appCall := history[1].(ai.ModelResponse).Parts[6].(ai.ToolCallPart); appCall.ToolKind != "inventory.lookup" ||
+	if appCall := history[1].(ai.ModelResponse).Parts[3].(ai.ToolCallPart); appCall.ToolKind != "inventory.lookup" ||
 		appResult.ToolKind != "inventory.lookup" || appResult.Outcome != ai.ToolReturnOutcomeFailed {
 		t.Fatalf("application tool kind was not kept: %#v %#v", appCall, appResult)
 	}
@@ -254,14 +254,10 @@ func TestPrepareInputMetadata(t *testing.T) {
 	text := response.Parts[0].(ai.TextPart)
 	thinking := response.Parts[1].(ai.ThinkingPart)
 	file := response.Parts[2].(ai.FilePart)
-	call := response.Parts[3].(ai.NativeToolCallPart)
-	returned := response.Parts[4].(ai.NativeToolReturnPart)
-	future := response.Parts[5].(ai.NativeToolCallPart)
-	if text.ID != "text-id" || text.ProviderDetails["phase"] != "final" ||
-		thinking.Signature != "signature" || file.Content.VendorMetadata["quality"] != "high" ||
-		call.ToolKind != ai.ToolPartKindWebSearch || returned.Outcome != ai.ToolReturnOutcomeSuccess ||
-		returned.Content.(map[string]any)["result"] != "found" || future.ToolKind != "" {
-		t.Fatalf("unexpected response parts: %#v", response.Parts)
+	if len(response.Parts) != 4 || text.ID != "" || text.ProviderDetails["phase"] != "final" ||
+		thinking.ID != "" || thinking.Signature != "signature" || file.ID != "" || file.ProviderDetails != nil ||
+		file.Content.VendorMetadata["quality"] != "high" {
+		t.Fatalf("client provider part state was kept: %#v", response.Parts)
 	}
 	input.Messages[0].Metadata["application"].(map[string]any)["nested"] = "changed"
 	if request.Metadata["application"].(map[string]any)["nested"] != "value" {

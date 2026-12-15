@@ -20,6 +20,7 @@ import (
 	ai "github.com/Kludex/pydantic-ai-go/ai"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/contextwindow"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/download"
+	"github.com/Kludex/pydantic-ai-go/ai/internal/inlinesystem"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/promptcache"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/requestschema"
 	jsonschema "github.com/Kludex/pydantic-ai-go/ai/internal/schema"
@@ -143,8 +144,9 @@ type ChatCompatibility struct {
 	// InlineSchemaDefinitions inlines $defs in Chat tool and output schemas, for
 	// models that stringify nested arguments whose schema is a $ref.
 	InlineSchemaDefinitions bool
-	// SingleSystemMessage joins the leading Chat system messages into one, for
-	// chat templates that accept a system message only at the start.
+	// SingleSystemMessage joins the leading Chat system messages into one and
+	// sends later system prompts as <system>-tagged user text, for chat
+	// templates that accept a system message only at the start.
 	SingleSystemMessage bool
 }
 
@@ -592,6 +594,9 @@ func (m *Model) buildPayload(
 	ctx context.Context, msgs []ai.ModelMessage, params ai.ModelRequestParams,
 ) (*chatRequest, error) {
 	ctx = download.WithRequestBudget(ctx)
+	if m.chatCompatibility.SingleSystemMessage {
+		msgs, _ = inlinesystem.Rewrite(msgs)
+	}
 	params, err := ai.ResolveNativeToolPreferences(m, params)
 	if err != nil {
 		return nil, err

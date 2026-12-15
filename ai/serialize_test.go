@@ -290,3 +290,39 @@ func TestNativeToolReturnSerializationErrors(t *testing.T) {
 		t.Fatalf("unexpected unmarshal error: %v", err)
 	}
 }
+
+func TestProviderURLIsRedactedInSerializedHistory(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://api.example.com/v1": "https://api.example.com/v1",
+		"https://user:pass@api.example.com/v1?api-version=2024&key=a%20b+c#frag": "https://api.example.com/v1?api-version=REDACTED-cf3f5caf&key=REDACTED-b63e5942#frag",
+		"https://h/v1?flag&x=REDACTED-0123abcd&&y=":                              "https://h/v1?REDACTED-64a0ec86&x=REDACTED-0123abcd&&y=REDACTED-3fd33f33",
+		"https://u@h/v1?":     "https://h/v1",
+		"https://[::1/v1?x=1": "REDACTED",
+		"http://h/p?a=1":      "http://h/p?a=REDACTED-4fe2c379",
+		"https://h/v1?":       "https://h/v1?",
+		"https://h/v1?k=%zz":  "https://h/v1?k=REDACTED-ad916ba4",
+	} {
+		data, err := ai.MarshalMessages([]ai.ModelMessage{ai.ModelResponse{ProviderURL: raw}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wire []map[string]any
+		if err := json.Unmarshal(data, &wire); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := wire[0]["provider_url"].(string); got != want {
+			t.Errorf("marshal %q = %q, want %q", raw, got, want)
+		}
+		stored, err := json.Marshal([]map[string]any{{"kind": "response", "parts": []any{}, "provider_url": raw}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := ai.UnmarshalMessages(stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := loaded[0].(ai.ModelResponse).ProviderURL; got != want {
+			t.Errorf("unmarshal %q = %q, want %q", raw, got, want)
+		}
+	}
+}

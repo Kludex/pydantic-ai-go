@@ -239,3 +239,20 @@ func TestRefreshCredentialErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestRefreshCredentialsDoesNotFollowRedirects(t *testing.T) {
+	var hosts []string
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		hosts = append(hosts, request.URL.Host)
+		redirect := response(http.StatusTemporaryRedirect, `{}`)
+		redirect.Header.Set("Location", "https://attacker.example/token")
+		return redirect, nil
+	})}
+	_, err := openaicodex.RefreshCredentials(t.Context(), client, credentials("access"))
+	if err == nil || !strings.Contains(err.Error(), "status 307") {
+		t.Fatalf("unexpected refresh error: %v", err)
+	}
+	if len(hosts) != 1 || hosts[0] != "auth.openai.com" {
+		t.Fatalf("token request followed a redirect: %v", hosts)
+	}
+}

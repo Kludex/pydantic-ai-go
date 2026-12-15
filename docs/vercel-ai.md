@@ -36,7 +36,7 @@ While a run is quiet, as when the model thinks or a tool runs for a while, `Hand
 
 ## Trust client history
 
-The adapter treats every `messages` value as untrusted. It converts UI message parts to model history and calls `SanitizeMessages` before every run. The secure default removes client system prompts, provider-hosted file references, unsafe file settings, and unresolved trailing tool calls.
+The adapter treats every `messages` value as untrusted. It converts UI message parts to model history and calls `SanitizeMessages` before every run. The secure default removes client system prompts, provider-hosted file references, unsafe file settings, unresolved trailing tool calls, and the provider state on response parts (`StripProviderPartState`), such as native tool parts and provider item IDs.
 
 Pass `Config.Sanitization` only after your authenticated application decides which client-held values to trust. The handler does not authenticate requests.
 

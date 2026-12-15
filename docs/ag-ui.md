@@ -36,7 +36,7 @@ While a run is quiet, as when the model thinks or a tool runs for a while, `Hand
 
 ## Trust client history
 
-`RunAgentInput.messages` is untrusted. The adapter converts it to model messages and always calls `SanitizeMessages` before the run. The secure default removes client-authored system prompts, uploaded-file references, unsafe file settings, and unresolved trailing tool calls.
+`RunAgentInput.messages` is untrusted. The adapter converts it to model messages and always calls `SanitizeMessages` before the run. The secure default removes client-authored system prompts, uploaded-file references, unsafe file settings, unresolved trailing tool calls, and the provider state on response parts (`StripProviderPartState`), such as native tool parts and provider item IDs.
 
 Pass `Config.Sanitization` only when your authenticated application deliberately grants more authority. The adapter is not an authentication boundary.
 

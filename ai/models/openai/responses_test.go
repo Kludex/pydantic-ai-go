@@ -2699,3 +2699,65 @@ func TestResponsesReplaysForeignNativeSearchThroughClientProtocol(t *testing.T) 
 		t.Fatalf("current automatic search did not remain server-managed: %+v", tools)
 	}
 }
+
+func TestResponsesAudioInputOnGPT63Astra(t *testing.T) {
+	fileServer := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/flac" {
+			response.Header().Set("Content-Type", "audio/flac")
+		} else {
+			response.Header().Set("Content-Type", "audio/mpeg")
+		}
+		_, _ = response.Write([]byte("ID3"))
+	}))
+	defer fileServer.Close()
+	var body map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		_, _ = response.Write([]byte(`{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"done"}]}]}`))
+	}))
+	defer server.Close()
+	model := openai.NewResponsesModel(
+		"gpt-6.3-astra", openai.WithAPIKey("test-key"), openai.WithBaseURL(server.URL), openai.WithHTTPClient(server.Client()),
+	)
+	request := func(items ...ai.UserContent) error {
+		_, err := model.Request(t.Context(), []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{
+			ai.UserPromptPart{Contents: append([]ai.UserContent{ai.TextContent{Text: "Listen"}}, items...)},
+		}}}, ai.ModelRequestParams{})
+		return err
+	}
+	if err := request(
+		ai.BinaryContent{Data: []byte("RIFF"), MediaType: "audio/wav"},
+		ai.AudioURL{URL: fileServer.URL + "/a.mp3", ForceDownload: ai.FileDownloadAllowLocal},
+		ai.UploadedFile{FileID: "file-abc", ProviderName: "openai", MediaType: "audio/mpeg"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	content, _ := json.Marshal(body["input"].([]any)[0].(map[string]any)["content"])
+	want := `[{"text":"Listen","type":"input_text"},` +
+		`{"audio_url":"data:audio/wav;base64,UklGRg==","type":"input_audio"},` +
+		`{"audio_url":"data:audio/mpeg;base64,SUQz","type":"input_audio"},` +
+		`{"file_id":"file-abc","type":"input_audio"}]`
+	if string(content) != want {
+		t.Fatalf("unexpected audio content:\n%s\nwant:\n%s", content, want)
+	}
+
+	for name, test := range map[string]struct {
+		item ai.UserContent
+		want string
+	}{
+		"binary":   {ai.BinaryContent{Data: []byte("fLaC"), MediaType: "audio/flac"}, "cannot read audio/flac audio"},
+		"uploaded": {ai.UploadedFile{FileID: "file", ProviderName: "openai", MediaType: "audio/flac"}, "cannot read audio/flac audio"},
+		"url":      {ai.AudioURL{URL: "https://example.com/a.flac"}, "cannot read audio/flac audio"},
+		"download": {ai.AudioURL{URL: fileServer.URL + "/flac", ForceDownload: ai.FileDownloadAllowLocal, MediaType: "audio/mpeg"}, "cannot read audio/flac audio"},
+		"blocked":  {ai.AudioURL{URL: fileServer.URL + "/a.mp3"}, "private or internal address"},
+		"mode":     {ai.AudioURL{URL: "https://example.com/a.mp3", ForceDownload: "invalid"}, "download"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := request(test.item); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("err = %v, want %q", err, test.want)
+			}
+		})
+	}
+}

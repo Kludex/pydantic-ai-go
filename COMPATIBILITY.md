@@ -172,6 +172,12 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `2b20c9307237886a9174f199ddb8c7bdcd21db65` | AG-UI and Vercel AI `Handler` streams send `: keepalive` comments after `KeepaliveInterval`, 15 seconds by default |
 | `62a16cb75649b34f0df6c2aee4f38602b529a13c` | `gen_ai.system_instructions` holds one text part per instruction, and `pydantic_ai.instructions` records each one's source, name, and dynamic flag; Go MCP toolsets take explicit IDs, so no URL-derived toolset ID is withheld |
 | `14fe0e18a7ab181c586af65ede1f5e3d29626447` | Gemini requests put each run of function responses in its own user content, apart from other request parts |
+| `7b515f88b668db4eef15827969be69dd19a74f18` | OpenRouter OpenAI GPT-5.6 and GPT-6 routes send `cache_control` without a TTL for cache points, instructions, and messages, keeping at most four breakpoints |
+| `a22ab6d87060abe198435b4475946bebfdb7fe18` | `openai.ChatCompatibility.SingleSystemMessage` also sends later system prompts as `<system>`-tagged user text |
+| `310b2e111a85ba3924107a03f2dd6609e046a893` | OpenAI Responses sends `gpt-6.3-astra` WAV, MP3, MP4, WebM, and Ogg audio as `input_audio`; Go has no profile flag to opt other models in |
+| `d66b0c1f60ceaa8418ca0c5e6ab6969f72293f07` | `openaicodex` and `openaichatgpt` token requests do not follow redirects |
+| `014b3525257678a61d18d3b8607cd4b2a338a55b` | `MessageSanitizationOptions.StripProviderPartState`, always set by the AG-UI and Vercel AI adapters, drops native tool parts, part provider IDs, and unlisted `ProviderDetails` keys, keeping paired native tool searches |
+| `cac520ad1d459f478007bbf270d15a419817b76a` | `MarshalMessages` and `UnmarshalMessages` drop user info and digest query values in `provider_url`; in-memory `ModelResponse.ProviderURL` is unchanged |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

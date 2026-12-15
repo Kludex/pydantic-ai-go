@@ -277,6 +277,14 @@ Set `StripCompactionParts` when you append client history after trusted server h
 A client-supplied compaction boundary could otherwise hide the trusted prefix from the model.
 Compaction provenance is always removed so a client cannot claim that the server's standing prompt is already present.
 
+Set `StripProviderPartState` when the client holds a copy of the model's responses.
+A response's parts carry provider state that a model sends back to the provider that produced them, such as a code execution container or an OpenAI Responses reasoning item.
+With it set, native tool calls and returns are dropped, and text, thinking, file, speech, and tool call parts lose their provider ID and every `ProviderDetails` key except a short list of labels and signatures.
+A native tool search call and its return are kept as a pair with only their queries, the names of the tools found, and the message, so a tool they revealed can still be called on the next run.
+Thinking signatures and compaction parts are kept.
+The AG-UI and Vercel AI adapters always set it.
+Keep the history on your server where that provider continuity matters.
+
 You can expand `AllowedFileURLSchemes`, `AllowedFileDownloadModes`, or `AllowUploadedFiles` for a trusted client.
 `FileDownloadAllowLocal` disables private-network SSRF protection.
 Do not allow it for arbitrary client input.

@@ -80,7 +80,7 @@ func main() {
 
 Use `BinaryContentFromDataURI` to decode a base64 data URI. It preserves media type parameters such as `charset=utf-8` and accepts percent-encoded base64 payloads.
 
-OpenAI Responses sends document and audio URLs as `input_file`. Forced downloads become base64 file data. OpenAI Chat Completions downloads audio and accepts MP3 or WAV data. It downloads documents, sends supported binary documents as files, and wraps text-like documents in stable file delimiters.
+OpenAI Responses sends document and audio URLs as `input_file`. Forced downloads become base64 file data. On `gpt-6.3-astra`, the only model that reads audio there, audio goes as `input_audio` instead: WAV, MP3, MP4, WebM, or Ogg, always downloaded because `input_audio` takes only data URLs. OpenAI Chat Completions downloads audio and accepts MP3 or WAV data. It downloads documents, sends supported binary documents as files, and wraps text-like documents in stable file delimiters.
 
 Anthropic accepts PDF URLs directly. It downloads forced PDFs and all plain-text documents. Anthropic does not accept audio input. Google models accept image, audio, document, and video URLs. Gemini API downloads ordinary URLs, while Vertex AI and Gemini Files API references remain remote file data.
 
@@ -218,7 +218,7 @@ func main() {
 
 `BinaryContent` copies the byte slice and vendor metadata before they reach reusable agent state or provider callbacks. Set `MediaType` to the real IANA media type, such as `image/png`, `audio/wav`, or `application/pdf`. `ResolvedIdentifier()` uses a stable digest unless you set `Identifier`.
 
-Provider support depends on the media type. OpenAI Chat Completions accepts images, MP3 or WAV audio, and supported documents. OpenAI Responses accepts images and supported documents. Anthropic accepts images, PDFs, and plain text. Google accepts each supported media category.
+Provider support depends on the media type. OpenAI Chat Completions accepts images, MP3 or WAV audio, and supported documents. OpenAI Responses accepts images and supported documents, and audio on `gpt-6.3-astra`. Anthropic accepts images, PDFs, and plain text. Google accepts each supported media category.
 
 Inline content increases request size. Prefer a URL when the provider can fetch a stable private or public URL securely.
 
@@ -259,7 +259,7 @@ func main() {
 
 `CachePoint` marks the preceding content item. It cannot be the first item. The zero value uses five minutes. Anthropic accepts five-minute and one-hour boundaries and keeps the newest four. OpenAI GPT-5.6 Chat Completions and Responses use explicit cache breakpoints and ignore the per-marker TTL.
 
-OpenRouter maps cache points for Anthropic and Gemini routes. It includes TTL only for Anthropic, enforces Anthropic's four-point limit, and maps OpenAI GPT-5.6 routes to OpenAI breakpoints. Unsupported providers validate and omit the marker.
+OpenRouter maps cache points for Anthropic and Gemini routes. It includes TTL only for Anthropic, enforces Anthropic's four-point limit, and sends OpenAI GPT-5.6 and GPT-6 routes `cache_control` without a TTL, which OpenRouter turns into OpenAI breakpoints, keeping at most four. Unsupported providers validate and omit the marker.
 
 On OpenRouter Anthropic and Gemini routes, a `CachePoint` that opens a user message marks the end of the previous user message instead, keeping a one-hour TTL already there. A tool result in between does not carry it, because OpenRouter does not document `cache_control` on tool results. With no earlier user message the marker is dropped. A marker with only instructions or nothing before it, or with nothing after it in its message, returns an error.
 
@@ -300,7 +300,7 @@ func main() {
 
 `UploadedFile` references bytes already stored by a provider. File IDs are not portable. `ProviderName` must match the selected provider or the request fails before transport.
 
-OpenAI Responses sends images as `input_image` and other files as `input_file`. Anthropic sends uploaded images and documents through file sources. Gemini accepts HTTPS references from the Google Files API. Vertex AI accepts `gs://` Google Cloud Storage references. OpenAI Chat Completions, Bedrock, xAI, and provider-specific file metadata remain parity work.
+OpenAI Responses sends images as `input_image`, audio as `input_audio` on `gpt-6.3-astra`, and other files as `input_file`. Anthropic sends uploaded images and documents through file sources. Gemini accepts HTTPS references from the Google Files API. Vertex AI accepts `gs://` Google Cloud Storage references. OpenAI Chat Completions, Bedrock, xAI, and provider-specific file metadata remain parity work.
 
 ## Read generated files
 

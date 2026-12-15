@@ -58,6 +58,9 @@ func (state *messageSanitizer) response(message ModelResponse) (ModelResponse, b
 		cloned.WorkspaceRef = nil
 		state.strippedWorkspaceRefs++
 	}
+	if state.stripProviderPartState {
+		cloned.Parts = withoutProviderPartState(cloned.Parts)
+	}
 	parts := make([]ResponsePart, 0, len(cloned.Parts))
 	for _, responsePart := range cloned.Parts {
 		switch part := responsePart.(type) {

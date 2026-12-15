@@ -3,6 +3,7 @@ package openrouter_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -544,11 +545,18 @@ func TestOpenRouterPromptCaching(t *testing.T) {
 	} {
 		request(modelName)
 		openAIMessages := bodies[len(bodies)-1]["messages"].([]any)
+		if _, cached := openAIMessages[0].(map[string]any)["content"].([]any); cached {
+			t.Fatalf("dynamic OpenAI instructions were cached for %s: %#v", modelName, openAIMessages)
+		}
 		openAIContent := openAIMessages[len(openAIMessages)-1].(map[string]any)["content"].([]any)
 		for _, item := range openAIContent {
-			if item.(map[string]any)["prompt_cache_breakpoint"].(map[string]any)["mode"] != "explicit" {
-				t.Fatalf("unexpected routed OpenAI cache breakpoint for %s: %#v", modelName, openAIContent)
+			cache, _ := item.(map[string]any)["cache_control"].(map[string]any)
+			if cache["type"] != "ephemeral" || cache["ttl"] != nil || item.(map[string]any)["prompt_cache_breakpoint"] != nil {
+				t.Fatalf("unexpected routed OpenAI cache control for %s: %#v", modelName, openAIContent)
 			}
+		}
+		if bodies[len(bodies)-1]["tools"].([]any)[0].(map[string]any)["cache_control"] != nil {
+			t.Fatalf("OpenAI tool definition was cached for %s", modelName)
 		}
 	}
 
@@ -866,5 +874,54 @@ func TestOpenRouterCachesMessagesBeforeRequestScopedPrompts(t *testing.T) {
 				t.Fatalf("%s: breakpoint on the request-scoped prompt: %#v", name, wire)
 			}
 		}
+	}
+}
+
+func TestOpenRouterOpenAIRouteCachesWithinFourBreakpoints(t *testing.T) {
+	var body map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		body = nil
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		_, _ = response.Write([]byte(`{"model":"routed","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{}}`))
+	}))
+	defer server.Close()
+	settings, err := (openrouter.Settings{CacheInstructions: openrouter.CacheTTL1Hour}).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contents []ai.UserContent
+	for _, topic := range []string{"storage", "indexing", "replication", "transactions", "sharding"} {
+		contents = append(contents, ai.TextContent{Text: "Notes on " + topic + "."}, ai.CachePoint{})
+	}
+	contents = append(contents, ai.TextContent{Text: "Name one tradeoff in five words."})
+	model := openrouter.NewModel(
+		"openai/gpt-5.6-sol", openrouter.WithBaseURL(server.URL), openrouter.WithHTTPClient(server.Client()),
+	)
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{
+		ai.UserPromptPart{Contents: contents},
+	}}}, ai.ModelRequestParams{Instructions: "You are a database expert.", Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	messages := body["messages"].([]any)
+	system := messages[0].(map[string]any)["content"].([]any)[0].(map[string]any)
+	if system["cache_control"].(map[string]any)["ttl"] != nil {
+		t.Fatalf("unexpected instruction cache control: %#v", system)
+	}
+	var cached []any
+	for _, part := range messages[1].(map[string]any)["content"].([]any) {
+		if part.(map[string]any)["cache_control"] != nil {
+			cached = append(cached, part.(map[string]any)["text"])
+		}
+	}
+	if fmt.Sprint(cached) != "[Notes on replication. Notes on transactions. Notes on sharding.]" {
+		t.Fatalf("unexpected message breakpoints: %v", cached)
+	}
+
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{
+		ai.UserPromptPart{Contents: []ai.UserContent{ai.CachePoint{}, ai.TextContent{Text: "first"}}},
+	}}}, ai.ModelRequestParams{}); err == nil || !strings.Contains(err.Error(), "cache point must follow user content") {
+		t.Fatalf("leading cache point: %v", err)
 	}
 }

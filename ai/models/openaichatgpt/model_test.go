@@ -414,3 +414,24 @@ func TestBaseURLTakesRequestsAndCredentialsToItsOrigin(t *testing.T) {
 		t.Fatalf("plaintext base URL = %v", err)
 	}
 }
+
+func TestTokenRequestsDoNotFollowRedirects(t *testing.T) {
+	var hosts []string
+	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		hosts = append(hosts, request.URL.Host)
+		redirect := response(http.StatusTemporaryRedirect, `{}`)
+		redirect.Header.Set("Location", "https://attacker.example/token")
+		return redirect, nil
+	})}
+	var refresh *openaichatgpt.CredentialsRefreshError
+	_, err := openaichatgpt.RefreshCredentials(t.Context(), client, credentials())
+	if !errors.As(err, &refresh) || !strings.Contains(err.Error(), "status 307") {
+		t.Fatalf("unexpected refresh error: %v", err)
+	}
+	if !slices.Equal(hosts, []string{"auth.openai.com"}) {
+		t.Fatalf("token request followed a redirect: %v", hosts)
+	}
+	if _, err := openaichatgpt.RefreshCredentials(t.Context(), nil, credentials()); !errors.As(err, &refresh) {
+		t.Fatalf("nil client: %v", err)
+	}
+}

@@ -1228,13 +1228,17 @@ func TestGoogleStreamFunctionCallsInSeparateChunks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	var calls []string
 	for _, part := range response.Parts {
 		if call, ok := part.(ai.ToolCallPart); ok {
-			names = append(names, call.ToolName+":"+call.ToolCallID)
+			calls = append(calls, call.ToolName+":"+call.ToolCallID+":"+string(call.Args))
 		}
 	}
-	if want := []string{"get_store:call_1", "get_sku:call_2"}; !slices.Equal(names, want) {
-		t.Fatalf("tool calls = %v, want %v", names, want)
+	want := []string{
+		`get_store:call_1:{"store_id":"store-1"}`,
+		`get_sku:call_2:{"sku":"sku-42"}`,
+	}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("tool calls = %v, want %v", calls, want)
 	}
 }

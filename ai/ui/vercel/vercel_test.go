@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1238,6 +1239,10 @@ func TestAdapterValidate(t *testing.T) {
 
 	cases := map[string]vercel.RequestData{
 		"empty": {},
+		"missing chat id": {
+			Trigger:  "submit-message",
+			Messages: valid.Messages,
+		},
 		"unsupported trigger": {
 			Trigger:  "unknown",
 			ID:       "chat-1",
@@ -1248,16 +1253,67 @@ func TestAdapterValidate(t *testing.T) {
 				Type: "file", MediaType: "image/png", URL: "://bad",
 			}},
 		}),
+		"approval without toolCallId": requestWith(
+			vercel.UIMessage{ID: "user", Role: "user", Parts: []vercel.UIMessagePart{{Type: "text", Text: "hi"}}},
+			vercel.UIMessage{ID: "assistant", Role: "assistant", Parts: []vercel.UIMessagePart{{
+				Type: "tool-lookup", State: "approval-responded",
+			}}},
+		),
+		"incomplete external tool results": requestWith(
+			vercel.UIMessage{ID: "user", Role: "user", Parts: []vercel.UIMessagePart{{Type: "text", Text: "hi"}}},
+			vercel.UIMessage{
+				ID:       "assistant",
+				Role:     "assistant",
+				Metadata: map[string]any{"pydantic_ai": map[string]any{"external_tool_call_ids": []any{"call_1"}}},
+				Parts:    []vercel.UIMessagePart{{Type: "tool-lookup", ToolCallID: "call_1", State: "input-available"}},
+			},
+		),
 	}
 	for name, input := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := adapter.Validate(input)
-			if !errors.Is(err, vercel.ErrInvalidInput) {
+			if err := adapter.Validate(input); !errors.Is(err, vercel.ErrInvalidInput) {
 				t.Fatalf("Validate(%s) = %v, want ErrInvalidInput", name, err)
+			}
+			var streamErr error
+			for _, err := range adapter.RunStream(t.Context(), input, struct{}{}) {
+				streamErr = err
+			}
+			if !errors.Is(streamErr, vercel.ErrInvalidInput) {
+				t.Fatalf("RunStream(%s) = %v, want ErrInvalidInput", name, streamErr)
 			}
 		})
 	}
 	if called {
-		t.Fatal("Validate invoked the model on invalid input")
+		t.Fatal("Validate or invalid RunStream invoked the model")
 	}
+
+	resolved := make([]string, 3, 8)
+	resolved[0], resolved[1], resolved[2] = "r1", "r2", "r3"
+	concurrentAdapter := vercel.NewAdapter(
+		ai.NewAgent[struct{}, string](fakes.NewTestModel()),
+		vercel.Config{Sanitization: ai.MessageSanitizationOptions{ResolvedToolCallIDs: resolved}},
+	)
+	resumeInput := requestWith(
+		vercel.UIMessage{ID: "user", Role: "user", Parts: []vercel.UIMessagePart{{Type: "text", Text: "hi"}}},
+		vercel.UIMessage{
+			ID:       "assistant",
+			Role:     "assistant",
+			Metadata: map[string]any{"pydantic_ai": map[string]any{"external_tool_call_ids": []any{"call_1"}}},
+			Parts: []vercel.UIMessagePart{{
+				Type: "tool-lookup", ToolCallID: "call_1", State: "output-available",
+				Input: json.RawMessage(`{}`), Output: json.RawMessage(`"ok"`),
+			}},
+		},
+	)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := concurrentAdapter.Validate(resumeInput); err != nil {
+				t.Errorf("concurrent Validate() = %v", err)
+			}
+		}()
+	}
+	wg.Wait()
 }

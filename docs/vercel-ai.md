@@ -46,15 +46,22 @@ The request `id` becomes the agent conversation ID. `ServerMessageID` controls t
 
 `Validate`, `RunStream`, and `PrepareInput` wrap every error caused by the client's request in `vercel.ErrInvalidInput`. `Handler` answers those with `400 Bad Request` and the error text, before it starts the stream.
 
-Call `Validate` when your HTTP framework decides the status code before handing the response to a streaming writer. It runs the same request checks as `RunStream` without calling the model.
+Call `Validate` when your HTTP framework decides the status code before handing the response to a streaming writer. It runs the same request checks as `RunStream` without starting the stream or calling the model. Calling `RunStream` afterward still prepares the input for the run.
 
 ```go
 if err := adapter.Validate(input); err != nil {
     http.Error(response, err.Error(), http.StatusBadRequest)
     return
 }
+response.Header().Set("Content-Type", "text/event-stream")
+response.Header().Set("x-vercel-ai-ui-message-stream", "v1")
 for chunk, err := range adapter.RunStream(ctx, input, deps) {
-    // stream chunk
+    if err != nil {
+        log.Printf("vercel stream failed: %v", err)
+        return
+    }
+    encoded, _ := json.Marshal(chunk)
+    _, _ = fmt.Fprintf(response, "data: %s\n\n", encoded)
 }
 ```
 

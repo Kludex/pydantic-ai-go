@@ -34,13 +34,47 @@ func NewAdapter[Deps, Output any](agent *ai.Agent[Deps, Output], config Config) 
 	if _, err := parseVersion(config.Version); err != nil {
 		panic(err.Error())
 	}
-	config.Sanitization.AllowedFileURLSchemes = slices.Clone(config.Sanitization.AllowedFileURLSchemes)
-	config.Sanitization.AllowedFileDownloadModes = slices.Clone(config.Sanitization.AllowedFileDownloadModes)
-	config.Sanitization.ResolvedToolCallIDs = slices.Clone(config.Sanitization.ResolvedToolCallIDs)
+	config.Sanitization.AllowedFileURLSchemes = slices.Clip(slices.Clone(config.Sanitization.AllowedFileURLSchemes))
+	config.Sanitization.AllowedFileDownloadModes = slices.Clip(slices.Clone(config.Sanitization.AllowedFileDownloadModes))
+	config.Sanitization.ResolvedToolCallIDs = slices.Clip(slices.Clone(config.Sanitization.ResolvedToolCallIDs))
 	if _, _, err := ai.SanitizeMessages(nil, config.Sanitization); err != nil {
 		panic(err.Error())
 	}
 	return &Adapter[Deps, Output]{agent: agent, config: config}
+}
+
+type preparedRun struct {
+	prompt   ai.UserPromptPart
+	history  []ai.ModelMessage
+	deferred *ai.DeferredToolResults
+}
+
+// Validate checks whether input satisfies the adapter's request contract without
+// invoking the model or a RunInputReceiver. Every returned error matches ErrInvalidInput.
+func (adapter *Adapter[Deps, Output]) Validate(input RunAgentInput) error {
+	if _, err := adapter.prepareRun(input); err != nil {
+		return err
+	}
+	var zero Deps
+	if _, ok := any(zero).(RunInputReceiver); ok {
+		if _, err := detachedForwardedInput(input, "", ""); err != nil {
+			return inputError{err}
+		}
+	}
+	return nil
+}
+
+func (adapter *Adapter[Deps, Output]) prepareRun(input RunAgentInput) (preparedRun, error) {
+	prompt, history, deferred, err := prepareRunInput(
+		input, adapter.config.Sanitization, adapter.config.PreserveFileData,
+	)
+	if err != nil {
+		return preparedRun{}, inputError{err}
+	}
+	if err := validateTools(input.Tools); err != nil {
+		return preparedRun{}, inputError{err}
+	}
+	return preparedRun{prompt: prompt, history: history, deferred: deferred}, nil
 }
 
 // RunStream runs one AG-UI input and emits protocol events.
@@ -56,6 +90,11 @@ func (adapter *Adapter[Deps, Output]) RunStream(
 		runID = nextID("run")
 	}
 	return func(yield func(Event, error) bool) {
+		prepared, err := adapter.prepareRun(input)
+		if err != nil {
+			yield(Event{Type: EventRunError, Message: err.Error()}, err)
+			return
+		}
 		var applicationEvents *EventQueue
 		if receiver, ok := any(deps).(RunInputReceiver); ok {
 			forwarded, err := detachedForwardedInput(input, threadID, runID)
@@ -71,21 +110,8 @@ func (adapter *Adapter[Deps, Output]) RunStream(
 				return
 			}
 		}
-		prompt, history, deferred, err := prepareRunInput(
-			input, adapter.config.Sanitization, adapter.config.PreserveFileData,
-		)
-		if err != nil {
-			err = inputError{err}
-			yield(Event{Type: EventRunError, Message: err.Error()}, err)
-			return
-		}
-		if err := validateTools(input.Tools); err != nil {
-			err = inputError{err}
-			yield(Event{Type: EventRunError, Message: err.Error()}, err)
-			return
-		}
 		runOptions := append([]ai.RunOption(nil), options...)
-		runOptions = append(runOptions, ai.WithMessageHistory(history), ai.WithConversationID(threadID))
+		runOptions = append(runOptions, ai.WithMessageHistory(prepared.history), ai.WithConversationID(threadID))
 		if len(input.Tools) > 0 {
 			tools := make([]ai.Tool[Deps], len(input.Tools))
 			for index, tool := range input.Tools {
@@ -95,14 +121,14 @@ func (adapter *Adapter[Deps, Output]) RunStream(
 			}
 			runOptions = append(runOptions, ai.WithRunTools(tools...))
 		}
-		if deferred != nil {
-			runOptions = append(runOptions, ai.WithDeferredToolResults(*deferred))
+		if prepared.deferred != nil {
+			runOptions = append(runOptions, ai.WithDeferredToolResults(*prepared.deferred))
 		}
 		var stream *ai.StreamedRun[Output]
-		if len(prompt.Contents) > 0 {
-			stream = adapter.agent.RunStreamParts(ctx, prompt.Contents, deps, runOptions...)
+		if len(prepared.prompt.Contents) > 0 {
+			stream = adapter.agent.RunStreamParts(ctx, prepared.prompt.Contents, deps, runOptions...)
 		} else {
-			stream = adapter.agent.RunStream(ctx, prompt.Content, deps, runOptions...)
+			stream = adapter.agent.RunStream(ctx, prepared.prompt.Content, deps, runOptions...)
 		}
 		for event, eventErr := range TransformStreamWithConfig(stream.Events(), StreamConfig{
 			Version: adapter.config.Version, ThreadID: threadID, RunID: runID,
@@ -244,7 +270,9 @@ func detachedJSONValue(value any) (any, error) {
 		return nil, err
 	}
 	var detached any
-	_ = json.Unmarshal(encoded, &detached)
+	if err := json.Unmarshal(encoded, &detached); err != nil {
+		return nil, err
+	}
 	return detached, nil
 }
 

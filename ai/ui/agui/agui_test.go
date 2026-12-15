@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1421,4 +1422,129 @@ func TestPrepareInputDropsClientProviderPartState(t *testing.T) {
 		string(content) != `{"discovered_tools":[{"name":"lookup"}],"message":"Found it."}` || !local {
 		t.Fatalf("unexpected sanitized parts: %#v", parts)
 	}
+}
+
+func TestAdapterValidate(t *testing.T) {
+	called := false
+	agent := ai.NewAgent[*forwardedDeps, string](fakes.NewFunctionModel(func(
+		context.Context, []ai.ModelMessage, ai.ModelRequestParams,
+	) (*ai.ModelResponse, error) {
+		called = true
+		return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "ok"}}}, nil
+	}))
+	adapter := agui.NewAdapter(agent, agui.Config{})
+	valid := agui.RunAgentInput{
+		State:          map[string]any{"count": 1},
+		ForwardedProps: map[string]any{"tenant": "one"},
+		Messages:       []agui.Message{{ID: "user", Role: "user", Content: "hi"}},
+		Tools: []agui.FrontendTool{{
+			Name:       "open_modal",
+			Parameters: map[string]any{"type": "object"},
+		}},
+	}
+	if err := adapter.Validate(valid); err != nil {
+		t.Fatalf("Validate(valid) = %v, want nil", err)
+	}
+	if called {
+		t.Fatal("Validate invoked the model")
+	}
+
+	plainAdapter := agui.NewAdapter(ai.NewAgent[struct{}, string](fakes.NewTestModel()), agui.Config{})
+	ignoredState := agui.RunAgentInput{
+		Messages:       valid.Messages,
+		State:          make(chan int),
+		ForwardedProps: make(chan int),
+	}
+	if err := plainAdapter.Validate(ignoredState); err != nil {
+		t.Fatalf("Validate(ignored state without receiver) = %v, want nil", err)
+	}
+	for _, err := range plainAdapter.RunStream(t.Context(), ignoredState, struct{}{}) {
+		if err != nil {
+			t.Fatalf("RunStream(ignored state without receiver) = %v, want nil", err)
+		}
+	}
+
+	cases := map[string]agui.RunAgentInput{
+		"empty messages": {},
+		"empty tool name": {
+			Messages: valid.Messages,
+			Tools:    []agui.FrontendTool{{Name: ""}},
+		},
+		"duplicate tool name": {
+			Messages: valid.Messages,
+			Tools:    []agui.FrontendTool{{Name: "dup"}, {Name: "dup"}},
+		},
+		"invalid tool schema": {
+			Messages: valid.Messages,
+			Tools:    []agui.FrontendTool{{Name: "bad", Parameters: map[string]any{"type": 123}}},
+		},
+		"unclonable state": {
+			Messages: valid.Messages,
+			State:    make(chan int),
+		},
+		"overflow state number": {
+			Messages: valid.Messages,
+			State:    json.Number("1e1000"),
+		},
+		"unclonable forwarded props": {
+			Messages:       valid.Messages,
+			ForwardedProps: make(chan int),
+		},
+		"invalid interrupt id": {
+			Messages: valid.Messages,
+			Resume:   []agui.ResumeEntry{{InterruptID: "bad", Payload: []byte(`{"result":1}`)}},
+		},
+		"unmatched resume": {
+			Messages: valid.Messages,
+			Resume:   []agui.ResumeEntry{{InterruptID: "ext-missing", Payload: []byte(`{"result":1}`)}},
+		},
+	}
+	for name, input := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := adapter.Validate(input); !errors.Is(err, agui.ErrInvalidInput) {
+				t.Fatalf("Validate(%s) = %v, want ErrInvalidInput", name, err)
+			}
+			deps := &forwardedDeps{}
+			var streamErr error
+			for _, err := range adapter.RunStream(t.Context(), input, deps) {
+				streamErr = err
+			}
+			if !errors.Is(streamErr, agui.ErrInvalidInput) {
+				t.Fatalf("RunStream(%s) = %v, want ErrInvalidInput", name, streamErr)
+			}
+			if deps.input.RunID != "" {
+				t.Fatalf("SetAGUIRunInput was called on invalid input %s: %#v", name, deps.input)
+			}
+		})
+	}
+	if called {
+		t.Fatal("Validate or invalid RunStream invoked the model")
+	}
+
+	resolved := make([]string, 3, 8)
+	resolved[0], resolved[1], resolved[2] = "r1", "r2", "r3"
+	concurrentAdapter := agui.NewAdapter(
+		ai.NewAgent[struct{}, string](fakes.NewTestModel()),
+		agui.Config{Sanitization: ai.MessageSanitizationOptions{ResolvedToolCallIDs: resolved}},
+	)
+	resumeInput := agui.RunAgentInput{
+		Messages: []agui.Message{
+			{ID: "user", Role: "user", Content: "run"},
+			{ID: "assistant", Role: "assistant", ToolCalls: []agui.ToolCall{
+				{ID: "call", Type: "function", Function: agui.ToolCallFunction{Name: "lookup", Arguments: `{}`}},
+			}},
+		},
+		Resume: []agui.ResumeEntry{{InterruptID: "ext-call", Payload: []byte(`{"result":"ok"}`)}},
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := concurrentAdapter.Validate(resumeInput); err != nil {
+				t.Errorf("concurrent Validate() = %v", err)
+			}
+		}()
+	}
+	wg.Wait()
 }

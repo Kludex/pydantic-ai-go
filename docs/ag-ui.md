@@ -44,14 +44,16 @@ The input's `threadId` becomes the agent conversation ID. Its `runId` remains th
 
 ## Reject invalid requests
 
-`RunStream` and `PrepareInput` wrap every error caused by the client's request in `agui.ErrInvalidInput`. `Handler` answers those with `400 Bad Request` and the error text, before it starts the stream.
+`Validate`, `RunStream`, and `PrepareInput` wrap every error caused by the client's request in `agui.ErrInvalidInput`. `Handler` answers those with `400 Bad Request` and the error text, before it starts the stream.
+
+Call `Validate` when your HTTP framework decides the status code before handing the response to a streaming writer. It runs the same request checks as `RunStream` without calling the model or `RunInputReceiver.SetAGUIRunInput`.
 
 ```go
+if err := adapter.Validate(input); err != nil {
+    http.Error(response, err.Error(), http.StatusBadRequest)
+    return
+}
 for event, err := range adapter.RunStream(ctx, input, deps) {
-    if errors.Is(err, agui.ErrInvalidInput) {
-        http.Error(response, err.Error(), http.StatusBadRequest)
-        return
-    }
     // stream event
 }
 ```

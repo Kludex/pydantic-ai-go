@@ -1422,3 +1422,74 @@ func TestPrepareInputDropsClientProviderPartState(t *testing.T) {
 		t.Fatalf("unexpected sanitized parts: %#v", parts)
 	}
 }
+
+func TestAdapterValidate(t *testing.T) {
+	called := false
+	agent := ai.NewAgent[*forwardedDeps, string](fakes.NewFunctionModel(func(
+		context.Context, []ai.ModelMessage, ai.ModelRequestParams,
+	) (*ai.ModelResponse, error) {
+		called = true
+		return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "ok"}}}, nil
+	}))
+	adapter := agui.NewAdapter(agent, agui.Config{})
+	valid := agui.RunAgentInput{
+		State:          map[string]any{"count": 1},
+		ForwardedProps: map[string]any{"tenant": "one"},
+		Messages:       []agui.Message{{ID: "user", Role: "user", Content: "hi"}},
+		Tools: []agui.FrontendTool{{
+			Name:       "open_modal",
+			Parameters: map[string]any{"type": "object"},
+		}},
+	}
+	if err := adapter.Validate(valid); err != nil {
+		t.Fatalf("Validate(valid) = %v, want nil", err)
+	}
+	if called {
+		t.Fatal("Validate invoked the model")
+	}
+
+	cases := map[string]agui.RunAgentInput{
+		"empty messages": {},
+		"empty tool name": {
+			Messages: valid.Messages,
+			Tools:    []agui.FrontendTool{{Name: ""}},
+		},
+		"duplicate tool name": {
+			Messages: valid.Messages,
+			Tools:    []agui.FrontendTool{{Name: "dup"}, {Name: "dup"}},
+		},
+		"unclonable state": {
+			Messages: valid.Messages,
+			State:    make(chan int),
+		},
+		"unclonable forwarded props": {
+			Messages:       valid.Messages,
+			ForwardedProps: make(chan int),
+		},
+		"unmatched resume": {
+			Messages: valid.Messages,
+			Resume:   []agui.ResumeEntry{{InterruptID: "ext-missing", Payload: []byte(`{"result":1}`)}},
+		},
+	}
+	for name, input := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := adapter.Validate(input)
+			if !errors.Is(err, agui.ErrInvalidInput) {
+				t.Fatalf("Validate(%s) = %v, want ErrInvalidInput", name, err)
+			}
+		})
+	}
+	if called {
+		t.Fatal("Validate invoked the model on invalid input")
+	}
+
+	deps := &forwardedDeps{}
+	for _, err := range adapter.RunStream(t.Context(), cases["duplicate tool name"], deps) {
+		if !errors.Is(err, agui.ErrInvalidInput) {
+			t.Fatalf("RunStream(invalid) = %v, want ErrInvalidInput", err)
+		}
+	}
+	if deps.input.RunID != "" {
+		t.Fatalf("SetAGUIRunInput was called on invalid input: %#v", deps.input)
+	}
+}

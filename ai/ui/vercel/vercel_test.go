@@ -1216,3 +1216,48 @@ func TestAdapterKeepsItsOwnSanitizationConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestAdapterValidate(t *testing.T) {
+	called := false
+	agent := ai.NewAgent[struct{}, string](fakes.NewFunctionModel(func(
+		context.Context, []ai.ModelMessage, ai.ModelRequestParams,
+	) (*ai.ModelResponse, error) {
+		called = true
+		return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "ok"}}}, nil
+	}))
+	adapter := vercel.NewAdapter(agent, vercel.Config{})
+	valid := requestWith(vercel.UIMessage{
+		ID: "user", Role: "user", Parts: []vercel.UIMessagePart{{Type: "text", Text: "hi"}},
+	})
+	if err := adapter.Validate(valid); err != nil {
+		t.Fatalf("Validate(valid) = %v, want nil", err)
+	}
+	if called {
+		t.Fatal("Validate invoked the model")
+	}
+
+	cases := map[string]vercel.RequestData{
+		"empty": {},
+		"unsupported trigger": {
+			Trigger:  "unknown",
+			ID:       "chat-1",
+			Messages: valid.Messages,
+		},
+		"invalid file url": requestWith(vercel.UIMessage{
+			ID: "user", Role: "user", Parts: []vercel.UIMessagePart{{
+				Type: "file", MediaType: "image/png", URL: "://bad",
+			}},
+		}),
+	}
+	for name, input := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := adapter.Validate(input)
+			if !errors.Is(err, vercel.ErrInvalidInput) {
+				t.Fatalf("Validate(%s) = %v, want ErrInvalidInput", name, err)
+			}
+		})
+	}
+	if called {
+		t.Fatal("Validate invoked the model on invalid input")
+	}
+}

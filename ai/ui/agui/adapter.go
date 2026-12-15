@@ -43,6 +43,39 @@ func NewAdapter[Deps, Output any](agent *ai.Agent[Deps, Output], config Config) 
 	return &Adapter[Deps, Output]{agent: agent, config: config}
 }
 
+type preparedRun struct {
+	prompt    ai.UserPromptPart
+	history   []ai.ModelMessage
+	deferred  *ai.DeferredToolResults
+	forwarded ForwardedInput
+}
+
+// Validate checks whether input satisfies the adapter's request contract without
+// invoking the model or a RunInputReceiver. Every returned error matches ErrInvalidInput.
+func (adapter *Adapter[Deps, Output]) Validate(input RunAgentInput) error {
+	_, err := adapter.prepareRun(input, "", "")
+	return err
+}
+
+func (adapter *Adapter[Deps, Output]) prepareRun(
+	input RunAgentInput, threadID string, runID string,
+) (preparedRun, error) {
+	prompt, history, deferred, err := prepareRunInput(
+		input, adapter.config.Sanitization, adapter.config.PreserveFileData,
+	)
+	if err != nil {
+		return preparedRun{}, inputError{err}
+	}
+	if err := validateTools(input.Tools); err != nil {
+		return preparedRun{}, inputError{err}
+	}
+	forwarded, err := detachedForwardedInput(input, threadID, runID)
+	if err != nil {
+		return preparedRun{}, inputError{err}
+	}
+	return preparedRun{prompt: prompt, history: history, deferred: deferred, forwarded: forwarded}, nil
+}
+
 // RunStream runs one AG-UI input and emits protocol events.
 func (adapter *Adapter[Deps, Output]) RunStream(
 	ctx context.Context, input RunAgentInput, deps Deps, options ...ai.RunOption,
@@ -56,36 +89,22 @@ func (adapter *Adapter[Deps, Output]) RunStream(
 		runID = nextID("run")
 	}
 	return func(yield func(Event, error) bool) {
+		prepared, err := adapter.prepareRun(input, threadID, runID)
+		if err != nil {
+			yield(Event{Type: EventRunError, Message: err.Error()}, err)
+			return
+		}
 		var applicationEvents *EventQueue
 		if receiver, ok := any(deps).(RunInputReceiver); ok {
-			forwarded, err := detachedForwardedInput(input, threadID, runID)
-			if err != nil {
-				err = inputError{err}
-				yield(Event{Type: EventRunError, Message: err.Error()}, err)
-				return
-			}
-			applicationEvents = forwarded.Events
-			if err := receiver.SetAGUIRunInput(forwarded); err != nil {
+			applicationEvents = prepared.forwarded.Events
+			if err := receiver.SetAGUIRunInput(prepared.forwarded); err != nil {
 				err = fmt.Errorf("agui: apply forwarded input: %w", err)
 				yield(Event{Type: EventRunError, Message: err.Error()}, err)
 				return
 			}
 		}
-		prompt, history, deferred, err := prepareRunInput(
-			input, adapter.config.Sanitization, adapter.config.PreserveFileData,
-		)
-		if err != nil {
-			err = inputError{err}
-			yield(Event{Type: EventRunError, Message: err.Error()}, err)
-			return
-		}
-		if err := validateTools(input.Tools); err != nil {
-			err = inputError{err}
-			yield(Event{Type: EventRunError, Message: err.Error()}, err)
-			return
-		}
 		runOptions := append([]ai.RunOption(nil), options...)
-		runOptions = append(runOptions, ai.WithMessageHistory(history), ai.WithConversationID(threadID))
+		runOptions = append(runOptions, ai.WithMessageHistory(prepared.history), ai.WithConversationID(threadID))
 		if len(input.Tools) > 0 {
 			tools := make([]ai.Tool[Deps], len(input.Tools))
 			for index, tool := range input.Tools {
@@ -95,14 +114,14 @@ func (adapter *Adapter[Deps, Output]) RunStream(
 			}
 			runOptions = append(runOptions, ai.WithRunTools(tools...))
 		}
-		if deferred != nil {
-			runOptions = append(runOptions, ai.WithDeferredToolResults(*deferred))
+		if prepared.deferred != nil {
+			runOptions = append(runOptions, ai.WithDeferredToolResults(*prepared.deferred))
 		}
 		var stream *ai.StreamedRun[Output]
-		if len(prompt.Contents) > 0 {
-			stream = adapter.agent.RunStreamParts(ctx, prompt.Contents, deps, runOptions...)
+		if len(prepared.prompt.Contents) > 0 {
+			stream = adapter.agent.RunStreamParts(ctx, prepared.prompt.Contents, deps, runOptions...)
 		} else {
-			stream = adapter.agent.RunStream(ctx, prompt.Content, deps, runOptions...)
+			stream = adapter.agent.RunStream(ctx, prepared.prompt.Content, deps, runOptions...)
 		}
 		for event, eventErr := range TransformStreamWithConfig(stream.Events(), StreamConfig{
 			Version: adapter.config.Version, ThreadID: threadID, RunID: runID,

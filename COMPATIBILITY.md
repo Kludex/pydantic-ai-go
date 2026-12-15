@@ -4,11 +4,11 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ## Version guarantees
 
-The module is currently in the `v0` development series. A minor release may change a public API when the change is required for correctness or PydanticAI parity. Each breaking change must appear in `CHANGELOG.md` with a migration path. Patch releases do not intentionally break documented public APIs.
+The module is currently in the `v0` development series. A minor release may change a public API when the change is required for correctness or PydanticAI parity. Each breaking change must appear in the GitHub release notes with a migration path. Patch releases do not intentionally break documented public APIs.
 
 After `v1.0.0`, incompatible public API changes require a major release. Additive APIs and backward-compatible behavior changes may ship in a minor release. Compatible bug fixes may ship in a patch release.
 
-Deprecated APIs remain available for at least one minor release when a compatibility shim is practical. A security issue, data-corruption bug, or upstream provider removal may require immediate removal. The changelog will state the reason.
+Deprecated APIs remain available for at least one minor release when a compatibility shim is practical. A security issue, data-corruption bug, or upstream provider removal may require immediate removal. The release notes will state the reason.
 
 ## Public Go API
 

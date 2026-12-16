@@ -419,3 +419,42 @@ func TestConfigurationErrors(t *testing.T) {
 func promptMessages() []ai.ModelMessage {
 	return []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "hello"}}}}
 }
+
+func TestMidConversationSystemPrompts(t *testing.T) {
+	history := []ai.ModelMessage{
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "hi"}}},
+		ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "hello"}}},
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.SystemPromptPart{Content: "later"}}},
+	}
+	for _, test := range []struct {
+		modelName   string
+		wantRole    string
+		wantContent string
+	}{
+		{modelName: "openai.gpt-5.6-luna", wantRole: "system", wantContent: "later"},
+		{modelName: "openai.gpt-oss-120b", wantRole: "user", wantContent: "<system>later</system>"},
+	} {
+		t.Run(test.modelName, func(t *testing.T) {
+			var body map[string]any
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				_, _ = io.WriteString(w, `{"id":"resp","status":"completed","output":[]}`)
+			}))
+			defer server.Close()
+			model := bedrockmantle.NewModel(
+				test.modelName, bedrockmantle.WithBaseURL(server.URL),
+				bedrockmantle.WithAPIKey("token"), bedrockmantle.WithHTTPClient(server.Client()),
+			)
+			if _, err := model.Request(t.Context(), history, ai.ModelRequestParams{}); err != nil {
+				t.Fatal(err)
+			}
+			items := body["input"].([]any)
+			last := items[len(items)-1].(map[string]any)
+			if last["role"] != test.wantRole || last["content"] != test.wantContent {
+				t.Fatalf("last = %#v, want role=%q content=%q", last, test.wantRole, test.wantContent)
+			}
+		})
+	}
+}

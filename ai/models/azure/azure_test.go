@@ -2,6 +2,7 @@ package azure_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -339,6 +340,63 @@ func TestFoundryFamilyProfiles(t *testing.T) {
 			}
 			if strings.Contains(body, `"strict":true`) != test.strict {
 				t.Fatalf("strict = %v: %s", !test.strict, body)
+			}
+		})
+	}
+}
+
+func TestAzureMidConversationSystemPrompts(t *testing.T) {
+	t.Setenv("OPENAI_API_VERSION", "")
+	history := []ai.ModelMessage{
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.SystemPromptPart{Content: "standing"}, ai.UserPromptPart{Content: "hi"}}},
+		ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "hello"}}},
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.SystemPromptPart{Content: "later"}}},
+	}
+	for _, test := range []struct {
+		name        string
+		deployment  string
+		responses   bool
+		wantRole    string
+		wantContent string
+	}{
+		{name: "chat openai model", deployment: "gpt-6-luna", wantRole: "system", wantContent: "later"},
+		{name: "responses openai model", deployment: "gpt-6-luna", responses: true, wantRole: "system", wantContent: "later"},
+		{name: "chat gpt-oss", deployment: "gpt-oss-120b", wantRole: "user", wantContent: "<system>later</system>"},
+		{name: "responses gpt-oss", deployment: "gpt-oss-120b", responses: true, wantRole: "user", wantContent: "<system>later</system>"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var body map[string]any
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if test.responses {
+					_, _ = w.Write([]byte(`{"id":"r","status":"completed","output":[]}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`))
+			}))
+			defer server.Close()
+			cfg := azure.Config{Endpoint: server.URL + "/openai/v1", APIKey: "key", HTTPClient: server.Client()}
+			var model ai.Model
+			var err error
+			key := "messages"
+			if test.responses {
+				key = "input"
+				model, err = azure.NewResponsesModel(test.deployment, cfg)
+			} else {
+				model, err = azure.NewModel(test.deployment, cfg)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := model.Request(t.Context(), history, ai.ModelRequestParams{Instructions: "inst"}); err != nil {
+				t.Fatal(err)
+			}
+			items := body[key].([]any)
+			last := items[len(items)-1].(map[string]any)
+			if last["role"] != test.wantRole || last["content"] != test.wantContent {
+				t.Fatalf("last = %#v, want role=%q content=%q", last, test.wantRole, test.wantContent)
 			}
 		})
 	}

@@ -47,6 +47,14 @@ const (
 	TextVerbosityHigh TextVerbosity = "high"
 )
 
+// ReasoningDeadline selects the deadline for a persistent reasoning Responses turn.
+type ReasoningDeadline string
+
+const (
+	// ReasoningDeadline24Hours runs a 24-hour persistent reasoning turn on GPT-6.3 Astra.
+	ReasoningDeadline24Hours ReasoningDeadline = "24h"
+)
+
 // PromptCacheOptions configures request-wide caching for GPT-5.6 and later models.
 type PromptCacheOptions struct {
 	// Mode selects implicit or explicit breakpoint placement.
@@ -68,6 +76,9 @@ type Settings struct {
 	IncludeRawAnnotations *bool
 	// ResponsesInclude requests optional Responses output fields.
 	ResponsesInclude []string
+	// ReasoningDeadline configures an experimental persistent reasoning turn on Responses.
+	// It adds the hosted clock tool and replaces reasoning effort, overriding portable Thinking.
+	ReasoningDeadline ReasoningDeadline
 	// PromptCacheKey groups requests that should reuse a cached prefix.
 	PromptCacheKey string
 	// SafetyIdentifier is a stable ID for the end user, which helps OpenAI detect usage policy
@@ -95,6 +106,7 @@ const (
 	promptCacheDiagnosticsSetting = "openai_prompt_cache_diagnostics"
 	textVerbositySetting          = "openai_text_verbosity"
 	safetyIdentifierSetting       = "openai_safety_identifier"
+	reasoningDeadlineSetting      = "openai_reasoning_deadline"
 )
 
 type promptCacheSettings struct {
@@ -132,7 +144,8 @@ func (settings Settings) Build() (ai.ModelSettings, error) {
 	for _, name := range []string{
 		predictionSetting, includeRawAnnotationsSetting, responsesIncludeSetting,
 		promptCacheKeySetting, promptCacheRetentionSetting, promptCacheOptionsSetting,
-		cacheInstructionsSetting, promptCacheDiagnosticsSetting, textVerbositySetting, safetyIdentifierSetting,
+		cacheInstructionsSetting, promptCacheDiagnosticsSetting, textVerbositySetting,
+		safetyIdentifierSetting, reasoningDeadlineSetting,
 	} {
 		if _, exists := extra[name]; exists {
 			return ai.ModelSettings{}, fmt.Errorf("openai: setting field %q is reserved", name)
@@ -146,6 +159,12 @@ func (settings Settings) Build() (ai.ModelSettings, error) {
 			return ai.ModelSettings{}, err
 		}
 		extra[textVerbositySetting] = settings.TextVerbosity
+	}
+	if settings.ReasoningDeadline != "" {
+		if err := validateReasoningDeadline(settings.ReasoningDeadline); err != nil {
+			return ai.ModelSettings{}, err
+		}
+		extra[reasoningDeadlineSetting] = settings.ReasoningDeadline
 	}
 	if settings.PromptCacheDiagnostics != nil {
 		extra[promptCacheDiagnosticsSetting] = *settings.PromptCacheDiagnostics
@@ -337,5 +356,14 @@ func validateTextVerbosity(verbosity TextVerbosity) error {
 		return nil
 	default:
 		return fmt.Errorf("openai: invalid text verbosity %q", verbosity)
+	}
+}
+
+func validateReasoningDeadline(deadline ReasoningDeadline) error {
+	switch deadline {
+	case ReasoningDeadline24Hours:
+		return nil
+	default:
+		return fmt.Errorf("openai: invalid reasoning deadline %q", deadline)
 	}
 }

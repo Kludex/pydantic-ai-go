@@ -194,6 +194,9 @@ func NewModel(name string, options ...Option) *Model {
 		openai.WithProvider(NewProviderConfig()),
 		openai.WithChatCompatibility(openai.ChatCompatibility{Reasoning: true, ExecutedTools: true}),
 	}
+	if !strings.HasPrefix(name, "openai/gpt-oss-") {
+		openAIOptions = append(openAIOptions, openai.WithInlineSystemPrompts(true))
+	}
 	if strings.HasPrefix(strings.ToLower(name), "mistral") {
 		openAIOptions = append(openAIOptions, openai.WithToolCallIDLength(9))
 	}

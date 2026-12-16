@@ -64,7 +64,8 @@ func NewModel(name string, options ...Option) *openai.Model {
 	if vendor == "deepseek-ai" {
 		compatibility = openai.ChatCompatibility{ReasoningContent: true}
 	}
-	// Qwen's chat template takes a system message only at index 0, so Crusoe rejects a second leading one.
+	// Qwen and gpt-oss chat templates keep only the first leading system message,
+	// so later ones are merged into it.
 	compatibility.SingleSystemMessage = vendor == "qwen"
 	openAIOptions := []openai.Option{
 		openai.WithProvider(NewProviderConfig()),

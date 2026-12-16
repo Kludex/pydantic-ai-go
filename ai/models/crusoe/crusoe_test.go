@@ -105,7 +105,11 @@ func TestQwenGetsOneLeadingSystemMessage(t *testing.T) {
 		ai.SystemPromptPart{Content: "Reply in English."}, ai.UserPromptPart{Content: "Hi"},
 	}}}
 	params := ai.ModelRequestParams{Instructions: "You are a travel assistant. Answer briefly.", AllowText: true}
-	for name, want := range map[string]int{"Qwen/Qwen3.8-27B": 1, "openai/gpt-oss-120b": 2} {
+	for name, want := range map[string]int{
+		"Qwen/Qwen3.8-27B":             1,
+		"openai/gpt-oss-120b":          1,
+		"deepseek-ai/DeepSeek-V3-0324": 2,
+	} {
 		model := crusoe.NewModel(name, crusoe.WithBaseURL(server.URL), crusoe.WithHTTPClient(server.Client()))
 		if _, err := model.Request(t.Context(), history, params); err != nil {
 			t.Fatal(err)
@@ -143,7 +147,7 @@ func TestQwenGetsNoMidConversationSystemMessage(t *testing.T) {
 		ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "Hello"}}},
 		ai.ModelRequest{Parts: []ai.RequestPart{ai.SystemPromptPart{Content: "Be brief."}, ai.UserPromptPart{Content: "Bye"}}},
 	}
-	for name, wantSystems := range map[string]int{"Qwen/Qwen3.8-27B": 1, "openai/gpt-oss-120b": 2} {
+	for _, name := range []string{"Qwen/Qwen3.8-27B", "openai/gpt-oss-120b", "deepseek-ai/DeepSeek-V3-0324"} {
 		model := crusoe.NewModel(name, crusoe.WithBaseURL(server.URL), crusoe.WithHTTPClient(server.Client()))
 		if _, err := model.Request(t.Context(), history, ai.ModelRequestParams{AllowText: true}); err != nil {
 			t.Fatal(err)
@@ -154,10 +158,10 @@ func TestQwenGetsNoMidConversationSystemMessage(t *testing.T) {
 				systems++
 			}
 		}
-		if systems != wantSystems || messages[0]["role"] != "system" {
+		if systems != 1 || messages[0]["role"] != "system" {
 			t.Fatalf("%s: unexpected messages: %#v", name, messages)
 		}
-		if wantSystems == 1 && (messages[3]["role"] != "user" || messages[3]["content"] != "<system>Be brief.</system>") {
+		if messages[3]["role"] != "user" || messages[3]["content"] != "<system>Be brief.</system>" {
 			t.Fatalf("%s: mid-conversation system prompt was not inlined: %#v", name, messages)
 		}
 	}

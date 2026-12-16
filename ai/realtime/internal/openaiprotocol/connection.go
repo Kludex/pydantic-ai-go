@@ -10,6 +10,7 @@ import (
 	"iter"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -782,11 +783,49 @@ func (connection *Connection) Close(context.Context) error {
 	return nil
 }
 
-// DialSocket opens one websocket with headers and an injected HTTP client.
+// DialSocket opens one websocket with headers and an injected HTTP client,
+// refusing redirects to another scheme, host, or port.
 func DialSocket(
-	ctx context.Context, url string, headers http.Header, client *http.Client,
+	ctx context.Context, rawURL string, headers http.Header, client *http.Client,
 ) (*websocket.Conn, *http.Response, error) {
-	return websocket.Dial(ctx, url, &websocket.DialOptions{HTTPHeader: headers, HTTPClient: client})
+	if client == nil {
+		client = http.DefaultClient
+	}
+	restricted := *client
+	previous := client.CheckRedirect
+	restricted.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !sameWebsocketOrigin(via[len(via)-1].URL, req.URL) {
+			return errors.New("WebSocket redirects to another scheme, host or port are not allowed")
+		}
+		if previous != nil {
+			return previous(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return websocket.Dial(ctx, rawURL, &websocket.DialOptions{HTTPHeader: headers, HTTPClient: &restricted})
+}
+
+func sameWebsocketOrigin(from, to *url.URL) bool {
+	return websocketOriginSecure(from.Scheme) == websocketOriginSecure(to.Scheme) &&
+		strings.EqualFold(from.Hostname(), to.Hostname()) &&
+		websocketOriginPort(from) == websocketOriginPort(to)
+}
+
+func websocketOriginSecure(scheme string) bool {
+	return strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "wss")
+}
+
+func websocketOriginPort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if websocketOriginSecure(u.Scheme) {
+		return "443"
+	}
+	return "80"
 }
 
 func dataURL(content ai.BinaryContent) string {

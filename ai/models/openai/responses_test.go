@@ -2702,9 +2702,16 @@ func TestResponsesReplaysForeignNativeSearchThroughClientProtocol(t *testing.T) 
 
 func TestResponsesAudioInputOnGPT63Astra(t *testing.T) {
 	fileServer := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		if request.URL.Path == "/flac" {
+		switch request.URL.Path {
+		case "/flac":
 			response.Header().Set("Content-Type", "audio/flac")
-		} else {
+		case "/m4a":
+			response.Header().Set("Content-Type", "audio/x-m4a")
+		case "/ogg":
+			response.Header().Set("Content-Type", "application/ogg")
+		case "/mp3-alias":
+			response.Header().Set("Content-Type", "audio/mp3")
+		default:
 			response.Header().Set("Content-Type", "audio/mpeg")
 		}
 		_, _ = response.Write([]byte("ID3"))
@@ -2729,16 +2736,32 @@ func TestResponsesAudioInputOnGPT63Astra(t *testing.T) {
 	}
 	if err := request(
 		ai.BinaryContent{Data: []byte("RIFF"), MediaType: "audio/wav"},
+		ai.BinaryContent{Data: []byte("RIFF"), MediaType: "audio/x-wav"},
+		ai.BinaryContent{Data: []byte("RIFF"), MediaType: "audio/x-m4a"},
+		ai.BinaryContent{Data: []byte("RIFF"), MediaType: "application/ogg"},
 		ai.AudioURL{URL: fileServer.URL + "/a.mp3", ForceDownload: ai.FileDownloadAllowLocal},
+		ai.AudioURL{URL: fileServer.URL + "/m4a", ForceDownload: ai.FileDownloadAllowLocal, MediaType: "audio/x-m4a"},
+		ai.AudioURL{URL: fileServer.URL + "/ogg", ForceDownload: ai.FileDownloadAllowLocal, MediaType: "application/ogg"},
+		ai.AudioURL{URL: fileServer.URL + "/mp3-alias", ForceDownload: ai.FileDownloadAllowLocal, MediaType: "audio/mp3"},
 		ai.UploadedFile{FileID: "file-abc", ProviderName: "openai", MediaType: "audio/mpeg"},
+		ai.UploadedFile{FileID: "file-m4a", ProviderName: "openai", MediaType: "audio/x-m4a"},
+		ai.UploadedFile{FileID: "file-ogg", ProviderName: "openai", MediaType: "application/ogg"},
 	); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := json.Marshal(body["input"].([]any)[0].(map[string]any)["content"])
 	want := `[{"text":"Listen","type":"input_text"},` +
 		`{"audio_url":"data:audio/wav;base64,UklGRg==","type":"input_audio"},` +
+		`{"audio_url":"data:audio/wav;base64,UklGRg==","type":"input_audio"},` +
+		`{"audio_url":"data:audio/mp4;base64,UklGRg==","type":"input_audio"},` +
+		`{"audio_url":"data:audio/ogg;base64,UklGRg==","type":"input_audio"},` +
 		`{"audio_url":"data:audio/mpeg;base64,SUQz","type":"input_audio"},` +
-		`{"file_id":"file-abc","type":"input_audio"}]`
+		`{"audio_url":"data:audio/mp4;base64,SUQz","type":"input_audio"},` +
+		`{"audio_url":"data:audio/ogg;base64,SUQz","type":"input_audio"},` +
+		`{"audio_url":"data:audio/mpeg;base64,SUQz","type":"input_audio"},` +
+		`{"file_id":"file-abc","type":"input_audio"},` +
+		`{"file_id":"file-m4a","type":"input_audio"},` +
+		`{"file_id":"file-ogg","type":"input_audio"}]`
 	if string(content) != want {
 		t.Fatalf("unexpected audio content:\n%s\nwant:\n%s", content, want)
 	}
@@ -2759,5 +2782,183 @@ func TestResponsesAudioInputOnGPT63Astra(t *testing.T) {
 				t.Fatalf("err = %v, want %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestResponsesPersistentReasoning(t *testing.T) {
+	timingRaw := []map[string]any{
+		{"type": "reasoning_deadline", "id": "rd", "deadline": "2026-12-12T12:00:00Z", "reason": "activated"},
+		{"type": "current_time_reminder", "id": "ctr", "current_time": "2026-12-11T12:00:00Z"},
+		{"type": "clock_call", "id": "cc", "call_id": "call"},
+		{"type": "clock_call_output", "id": "cco", "call_id": "call", "output": "2026-12-11T12:01:00Z"},
+	}
+	reasoningRaw := map[string]any{"type": "reasoning", "id": "rs", "summary": []any{}, "encrypted_content": "sealed"}
+	outputItems := append([]map[string]any{reasoningRaw}, timingRaw...)
+	expiredJSON, _ := json.Marshal(map[string]any{
+		"id":                 "resp-1",
+		"model":              "gpt-6.3-astra",
+		"status":             "incomplete",
+		"incomplete_details": map[string]any{"reason": "reasoning_deadline_exceeded"},
+		"output":             outputItems,
+		"usage":              map[string]any{"input_tokens": 10, "output_tokens": 5},
+	})
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		bodies = append(bodies, body)
+		if request.URL.Path == "/responses/input_tokens" {
+			_, _ = response.Write([]byte(`{"input_tokens":42}`))
+			return
+		}
+		if request.Header.Get("Accept") == "text/event-stream" {
+			response.Header().Set("Content-Type", "text/event-stream")
+			for _, item := range outputItems {
+				raw, _ := json.Marshal(item)
+				_, _ = response.Write([]byte("data: " + `{"type":"response.output_item.added","item":` + string(raw) + `}` + "\n\n"))
+				_, _ = response.Write([]byte("data: " + `{"type":"response.output_item.done","item":` + string(raw) + `}` + "\n\n"))
+			}
+			_, _ = response.Write([]byte("data: " + `{"type":"response.incomplete","response":` + string(expiredJSON) + `}` + "\n\n"))
+			return
+		}
+		_, _ = response.Write(expiredJSON)
+	}))
+	defer server.Close()
+
+	model := openai.NewResponsesModel(
+		"gpt-6.3-astra", openai.WithAPIKey("test-key"), openai.WithBaseURL(server.URL), openai.WithHTTPClient(server.Client()),
+	)
+	deadline, err := (openai.Settings{
+		Common:            ai.ModelSettings{Thinking: &ai.ThinkingSettings{Level: ai.ThinkingLevelHigh}},
+		ReasoningDeadline: openai.ReasoningDeadline24Hours,
+	}).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "start"}}}
+	follow := ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "continue"}}}
+
+	resp, err := model.Request(t.Context(), []ai.ModelMessage{start}, ai.ModelRequestParams{Settings: deadline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.FinishReason != ai.FinishReasonLength ||
+		resp.ProviderDetails["finish_reason"] != "reasoning_deadline_exceeded" || len(resp.Parts) != 5 {
+		t.Fatalf("unexpected persistent response: %#v", resp)
+	}
+	if _, ok := resp.Parts[1].(ai.ThinkingPart); !ok {
+		t.Fatalf("expected ThinkingPart for reasoning_deadline, got %T", resp.Parts[1])
+	}
+	if _, ok := resp.Parts[2].(ai.ThinkingPart); !ok {
+		t.Fatalf("expected ThinkingPart for current_time_reminder, got %T", resp.Parts[2])
+	}
+	clockCall, ok := resp.Parts[3].(ai.NativeToolCallPart)
+	if !ok || clockCall.ToolName != "clock" || clockCall.ToolCallID != "call" || clockCall.ID != "cc" {
+		t.Fatalf("unexpected clock_call part: %#v", resp.Parts[3])
+	}
+	clockOut, ok := resp.Parts[4].(ai.NativeToolReturnPart)
+	if !ok || clockOut.ToolName != "clock" || clockOut.ToolCallID != "call" || clockOut.Content != "2026-12-11T12:01:00Z" {
+		t.Fatalf("unexpected clock_call_output part: %#v", resp.Parts[4])
+	}
+	sent := bodies[len(bodies)-1]
+	reasoning := sent["reasoning"].(map[string]any)
+	if reasoning["effort"] != nil {
+		t.Fatalf("expected deadline to replace effort: %#v", reasoning)
+	}
+	if got, _ := json.Marshal(reasoning["experimental"]); string(got) != `{"persistent":{"deadline":"24h"}}` {
+		t.Fatalf("unexpected reasoning.experimental: %s", got)
+	}
+	if got, _ := json.Marshal(sent["tools"]); string(got) != `[{"type":"clock"}]` {
+		t.Fatalf("unexpected tools: %s", got)
+	}
+
+	// Streamed path and early stop coverage.
+	stream, err := model.StreamRequest(t.Context(), []ai.ModelMessage{start}, ai.ModelRequestParams{Settings: deadline})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var finish *ai.FinishEvent
+	for event, eventErr := range stream {
+		if eventErr != nil {
+			t.Fatal(eventErr)
+		}
+		if f, ok := event.(ai.FinishEvent); ok {
+			finish = &f
+		}
+	}
+	if finish == nil || finish.FinishReason != ai.FinishReasonLength || len(finish.Parts) != 5 {
+		t.Fatalf("unexpected streamed finish: %#v", finish)
+	}
+	for stopAfter := 1; stopAfter <= 6; stopAfter++ {
+		stream, err := model.StreamRequest(t.Context(), []ai.ModelMessage{start}, ai.ModelRequestParams{Settings: deadline})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := 0
+		for _, eventErr := range stream {
+			if eventErr != nil {
+				t.Fatal(eventErr)
+			}
+			seen++
+			if seen == stopAfter {
+				break
+			}
+		}
+	}
+
+	// CountTokens includes the clock tool and persistent reasoning.
+	counted, err := model.CountTokens(t.Context(), []ai.ModelMessage{start}, ai.ModelRequestParams{Settings: deadline})
+	if err != nil || counted.InputTokens != 42 {
+		t.Fatalf("unexpected count tokens: %+v %v", counted, err)
+	}
+	if got, _ := json.Marshal(bodies[len(bodies)-1]["tools"]); string(got) != `[{"type":"clock"}]` {
+		t.Fatalf("count tokens missing clock tool: %s", got)
+	}
+
+	// Stateless replay with deadline sends reasoning and all four timing items in order.
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{start, *resp, follow}, ai.ModelRequestParams{Settings: deadline}); err != nil {
+		t.Fatal(err)
+	}
+	replayed := bodies[len(bodies)-1]["input"].([]any)
+	gotTiming, _ := json.Marshal(replayed[2:6])
+	wantTiming, _ := json.Marshal(timingRaw)
+	if string(gotTiming) != string(wantTiming) {
+		t.Fatalf("replayed timing items:\n%s\nwant:\n%s", gotTiming, wantTiming)
+	}
+
+	// Without deadline, timing items are dropped on replay.
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{
+		start, *resp,
+		ai.ModelResponse{Parts: []ai.ResponsePart{ai.NativeToolReturnPart{ToolName: "clock", ProviderName: "other"}}},
+		follow,
+	}, ai.ModelRequestParams{}); err != nil {
+		t.Fatal(err)
+	}
+	replayed = bodies[len(bodies)-1]["input"].([]any)
+	if len(replayed) != 3 {
+		t.Fatalf("expected timing items dropped without deadline, got %d items: %#v", len(replayed), replayed)
+	}
+
+	// Malformed output item returns a decode error.
+	badItemServer := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		_, _ = response.Write([]byte(`{"id":"resp","status":"completed","output":[{"id":123}]}`))
+	}))
+	defer badItemServer.Close()
+	badModel := openai.NewResponsesModel("gpt-6.3-astra", openai.WithBaseURL(badItemServer.URL), openai.WithHTTPClient(badItemServer.Client()))
+	if _, err := badModel.Request(t.Context(), []ai.ModelMessage{start}, ai.ModelRequestParams{}); err == nil ||
+		!strings.Contains(err.Error(), "decode response") {
+		t.Fatalf("expected decode error, got %v", err)
+	}
+
+	// Validation: invalid deadline, Chat Completions rejection, malformed extra body.
+	if _, err := (openai.Settings{ReasoningDeadline: "1h"}).Build(); err == nil || !strings.Contains(err.Error(), "invalid reasoning deadline") {
+		t.Fatalf("expected invalid reasoning deadline error, got %v", err)
+	}
+	chat := openai.NewModel("gpt-6.3-astra", openai.WithBaseURL(server.URL), openai.WithHTTPClient(server.Client()))
+	if _, err := chat.Request(t.Context(), []ai.ModelMessage{start}, ai.ModelRequestParams{Settings: deadline}); err == nil ||
+		!strings.Contains(err.Error(), "only supported by Responses") {
+		t.Fatalf("expected Chat rejection, got %v", err)
 	}
 }

@@ -961,6 +961,26 @@ func TestRESTFailuresSurface(t *testing.T) {
 	if _, err := elevenlabs.NewModel("agent_1", elevenlabs.WithAPIKey("key"), elevenlabs.WithBaseURL("://")).Connect(t.Context(), realtime.ConnectParams{}); err == nil {
 		t.Fatal("invalid base URL connected")
 	}
+
+	var redirectHost string
+	redirecting := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/v1/convai/conversation/get-signed-url":
+			_, _ = writer.Write([]byte(`{"signed_url":"ws://` + redirectHost + `/redirect"}`))
+			return
+		case "/redirect":
+			http.Redirect(writer, request, "ws://localhost:1/ws", http.StatusTemporaryRedirect)
+			return
+		}
+		fake.serve(writer, request)
+	}))
+	defer redirecting.Close()
+	redirectHost = strings.TrimPrefix(redirecting.URL, "http://")
+	if _, err := elevenlabs.NewModel("agent_1", elevenlabs.WithAPIKey("key"), elevenlabs.WithBaseURL(redirecting.URL),
+		elevenlabs.WithHTTPClient(redirecting.Client()), elevenlabs.WithSettings(elevenlabs.Settings{WarningHandler: func(string) {}})).Connect(t.Context(), realtime.ConnectParams{}); err == nil ||
+		!strings.Contains(err.Error(), "redirects to another scheme, host or port") {
+		t.Fatalf("cross-host redirect: %v", err)
+	}
 }
 
 func TestHandshakeFailures(t *testing.T) {

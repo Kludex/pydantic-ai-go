@@ -174,6 +174,9 @@ func NewModel(name string, options ...Option) *Model {
 		openai.WithProvider(provider), openai.WithDefaultSettings(model.defaultSettings),
 		openai.WithStrictToolSupport(true), openai.WithDeferredToolSupport(false),
 	}
+	if model.interfaceName == interfaceOpenAIResponses {
+		common = append(common, openai.WithInlineSystemPrompts(true))
+	}
 	if model.interfaceName == interfaceChat {
 		delegate := openai.NewModel(name, common...)
 		model.delegate, model.streaming = delegate, delegate

@@ -84,6 +84,7 @@ type responsesMessageConverter struct {
 	audioInput                bool
 	responsesReasoningContent bool
 	storeDisabled             bool
+	persistent                bool
 	systemRole                string
 }
 
@@ -220,11 +221,13 @@ func responsesUserContent(
 				})
 				continue
 			}
-			if audioInput && isAudioMediaType(item.MediaType) {
-				if err := checkResponsesAudio(item.MediaType); err != nil {
+			if audioInput && isResponsesAudioMediaType(item.MediaType) {
+				mediaType, err := checkResponsesAudio(item.MediaType)
+				if err != nil {
 					return nil, err
 				}
-				content = append(content, responsesInputContent{Type: "input_audio", AudioURL: dataURI})
+				audioDataURI := "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(item.Data)
+				content = append(content, responsesInputContent{Type: "input_audio", AudioURL: audioDataURI})
 				continue
 			}
 			if isAudioMediaType(item.MediaType) || isVideoMediaType(item.MediaType) {
@@ -243,8 +246,8 @@ func responsesUserContent(
 			}
 			mediaType := strings.ToLower(item.ResolvedMediaType())
 			switch {
-			case audioInput && isAudioMediaType(mediaType):
-				if err := checkResponsesAudio(mediaType); err != nil {
+			case audioInput && isResponsesAudioMediaType(mediaType):
+				if _, err := checkResponsesAudio(mediaType); err != nil {
 					return nil, err
 				}
 				content = append(content, responsesInputContent{Type: "input_audio", FileID: item.FileID})
@@ -269,11 +272,31 @@ func responsesUserContent(
 // Raw PCM needs a sample rate that a file does not carry.
 var responsesAudioMediaTypes = []string{"audio/wav", "audio/mpeg", "audio/mp4", "audio/webm", "audio/ogg"}
 
-func checkResponsesAudio(mediaType string) error {
-	if !slices.Contains(responsesAudioMediaTypes, strings.ToLower(mediaType)) {
-		return fmt.Errorf("openai: Responses cannot read %s audio", mediaType)
+var responsesAudioMediaTypeAliases = map[string]string{
+	"audio/mp3":       "audio/mpeg",
+	"audio/x-wav":     "audio/wav",
+	"audio/x-m4a":     "audio/mp4",
+	"application/ogg": "audio/ogg",
+}
+
+func registeredResponsesAudioMediaType(mediaType string) string {
+	normalized := strings.ToLower(mediaType)
+	if alias, ok := responsesAudioMediaTypeAliases[normalized]; ok {
+		return alias
 	}
-	return nil
+	return normalized
+}
+
+func isResponsesAudioMediaType(mediaType string) bool {
+	return isAudioMediaType(mediaType) || strings.HasPrefix(registeredResponsesAudioMediaType(mediaType), "audio/")
+}
+
+func checkResponsesAudio(mediaType string) (string, error) {
+	registered := registeredResponsesAudioMediaType(mediaType)
+	if !slices.Contains(responsesAudioMediaTypes, registered) {
+		return "", fmt.Errorf("openai: Responses cannot read %s audio", mediaType)
+	}
+	return registered, nil
 }
 
 // input_audio takes data URLs only, so an audio URL is always downloaded.
@@ -282,7 +305,7 @@ func responsesAudioURL(ctx context.Context, item ai.AudioURL) (responsesInputCon
 		return responsesInputContent{}, err
 	}
 	if mediaType, err := item.ResolvedMediaType(); err == nil {
-		if err := checkResponsesAudio(mediaType); err != nil {
+		if _, err := checkResponsesAudio(mediaType); err != nil {
 			return responsesInputContent{}, err
 		}
 	}
@@ -294,10 +317,12 @@ func responsesAudioURL(ctx context.Context, item ai.AudioURL) (responsesInputCon
 	if err != nil {
 		return responsesInputContent{}, err
 	}
-	if err := checkResponsesAudio(downloaded.mediaType); err != nil {
+	mediaType, err := checkResponsesAudio(downloaded.mediaType)
+	if err != nil {
 		return responsesInputContent{}, err
 	}
-	return responsesInputContent{Type: "input_audio", AudioURL: downloaded.dataURI}, nil
+	dataURI := "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(downloaded.data)
+	return responsesInputContent{Type: "input_audio", AudioURL: dataURI}, nil
 }
 
 func responsesFileURL(
@@ -356,6 +381,12 @@ func (c *responsesMessageConverter) convertResponse(message ai.ModelResponse) ([
 			})
 		case ai.ThinkingPart:
 			if part.ProviderName != "" && part.ProviderName != c.providerName {
+				continue
+			}
+			if timing, ok := persistentTimingInput(part.ProviderDetails); ok {
+				if c.persistent {
+					out = append(out, responsesInput{Raw: timing})
+				}
 				continue
 			}
 			syntheticChatID := part.ID == "content" || part.ID == "reasoning" || part.ID == "reasoning_content" ||
@@ -418,6 +449,12 @@ func (c *responsesMessageConverter) convertResponse(message ai.ModelResponse) ([
 			})
 		case ai.NativeToolCallPart:
 			if part.ProviderName != c.providerName {
+				continue
+			}
+			if timing, ok := persistentTimingInput(part.ProviderDetails); ok {
+				if c.persistent {
+					out = append(out, responsesInput{Raw: timing})
+				}
 				continue
 			}
 			if part.ToolKind == ai.ToolPartKindCodeExecution {
@@ -524,8 +561,16 @@ func (c *responsesMessageConverter) convertResponse(message ai.ModelResponse) ([
 				Arguments: arguments, Execution: "server", Status: status,
 			})
 		case ai.NativeToolReturnPart:
-			if !c.serverToolSearch || part.ProviderName != c.providerName ||
-				part.ToolKind != ai.ToolPartKindToolSearch {
+			if part.ProviderName != c.providerName {
+				continue
+			}
+			if timing, ok := persistentTimingInput(part.ProviderDetails); ok {
+				if c.persistent {
+					out = append(out, responsesInput{Raw: timing})
+				}
+				continue
+			}
+			if !c.serverToolSearch || part.ToolKind != ai.ToolPartKindToolSearch {
 				continue
 			}
 			outputID, _ := part.ProviderDetails["id"].(string)

@@ -10,6 +10,7 @@ import (
 type responsesSettings struct {
 	IncludeRawAnnotations bool
 	Include               []string
+	ReasoningDeadline     ReasoningDeadline
 	annotationsConfigured bool
 }
 
@@ -26,6 +27,22 @@ func extractResponsesSettings(settings ai.ModelSettings) (ai.ModelSettings, resp
 	settings, responseSettings, err := extractRawAnnotationSettings(settings)
 	if err != nil {
 		return ai.ModelSettings{}, responsesSettings{}, err
+	}
+	if value, exists := settings.ExtraBody[reasoningDeadlineSetting]; exists {
+		delete(settings.ExtraBody, reasoningDeadlineSetting)
+		if len(settings.ExtraBody) == 0 {
+			settings.ExtraBody = nil
+		}
+		deadline, ok := value.(ReasoningDeadline)
+		if !ok {
+			return ai.ModelSettings{}, responsesSettings{}, fmt.Errorf(
+				"openai: reasoning deadline must use ReasoningDeadline",
+			)
+		}
+		if err := validateReasoningDeadline(deadline); err != nil {
+			return ai.ModelSettings{}, responsesSettings{}, err
+		}
+		responseSettings.ReasoningDeadline = deadline
 	}
 	value, exists := settings.ExtraBody[responsesIncludeSetting]
 	if !exists {

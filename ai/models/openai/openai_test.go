@@ -1590,3 +1590,116 @@ func TestResponsesDeveloperSystemPrompts(t *testing.T) {
 		t.Fatalf("system prompt role = %v", role)
 	}
 }
+
+func TestMidConversationSystemPromptDefaults(t *testing.T) {
+	var body map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		body = nil
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if request.URL.Path == "/responses" {
+			_, _ = response.Write([]byte(`{"id":"response","status":"completed","output":[]}`))
+			return
+		}
+		_, _ = response.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer server.Close()
+	history := []ai.ModelMessage{
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.SystemPromptPart{Content: "standing"}, ai.UserPromptPart{Content: "hi"}}},
+		ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "hello"}}},
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.SystemPromptPart{Content: "later"}}},
+	}
+	compatible := openai.WithProvider(openai.ProviderConfig{
+		Name: "nim", BaseURL: server.URL, APIKey: "k", HTTPClient: server.Client(),
+	})
+	official := []openai.Option{openai.WithAPIKey("k"), openai.WithBaseURL(server.URL), openai.WithHTTPClient(server.Client())}
+
+	tests := []struct {
+		name        string
+		model       ai.Model
+		key         string
+		wantRole    string
+		wantContent string
+		wantLeading int
+	}{
+		{
+			name:        "openai chat keeps native system role",
+			model:       openai.NewModel("gpt-4.1-mini", official...),
+			key:         "messages",
+			wantRole:    "system",
+			wantContent: "later",
+			wantLeading: 2,
+		},
+		{
+			name:        "openai responses keeps native system role",
+			model:       openai.NewResponsesModel("gpt-6.1-terra", official...),
+			key:         "input",
+			wantRole:    "system",
+			wantContent: "later",
+		},
+		{
+			name:        "compatible chat renders system block by default",
+			model:       openai.NewModel("mistralai/mistral-large-4", compatible),
+			key:         "messages",
+			wantRole:    "user",
+			wantContent: "<system>later</system>",
+			wantLeading: 2,
+		},
+		{
+			name:        "compatible responses renders system block by default",
+			model:       openai.NewResponsesModel("mistralai/mistral-large-4", compatible),
+			key:         "input",
+			wantRole:    "user",
+			wantContent: "<system>later</system>",
+		},
+		{
+			name:        "compatible chat opts into native system role",
+			model:       openai.NewModel("mistralai/mistral-large-4", compatible, openai.WithInlineSystemPrompts(true)),
+			key:         "messages",
+			wantRole:    "system",
+			wantContent: "later",
+			wantLeading: 2,
+		},
+		{
+			name:        "openai gpt-oss merges leading and renders system block",
+			model:       openai.NewModel("gpt-oss-120b", official...),
+			key:         "messages",
+			wantRole:    "user",
+			wantContent: "<system>later</system>",
+			wantLeading: 1,
+		},
+		{
+			name:        "compatible gpt-oss merges leading and renders system block",
+			model:       openai.NewModel("openai/gpt-oss-120b", compatible),
+			key:         "messages",
+			wantRole:    "user",
+			wantContent: "<system>later</system>",
+			wantLeading: 1,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := test.model.Request(t.Context(), history, ai.ModelRequestParams{Instructions: "inst"}); err != nil {
+				t.Fatal(err)
+			}
+			items := body[test.key].([]any)
+			last := items[len(items)-1].(map[string]any)
+			if last["role"] != test.wantRole || last["content"] != test.wantContent {
+				t.Fatalf("last item = %#v, want role=%q content=%q", last, test.wantRole, test.wantContent)
+			}
+			if test.wantLeading > 0 {
+				leading := 0
+				for _, item := range items {
+					if item.(map[string]any)["role"] != "system" {
+						break
+					}
+					leading++
+				}
+				if leading != test.wantLeading {
+					t.Fatalf("leading system messages = %d, want %d (%#v)", leading, test.wantLeading, items)
+				}
+			}
+		})
+	}
+}

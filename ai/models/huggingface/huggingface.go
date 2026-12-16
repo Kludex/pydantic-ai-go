@@ -90,6 +90,7 @@ func NewModel(name string, options ...Option) *Model {
 				"stop_sequence": ai.FinishReasonStop,
 			},
 		}),
+		openai.WithInlineSystemPrompts(true),
 	}
 	if strings.HasPrefix(strings.ToLower(name), "mistralai/") {
 		openAIOptions = append(openAIOptions, openai.WithToolCallIDLength(9))

@@ -178,6 +178,10 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `d66b0c1f60ceaa8418ca0c5e6ab6969f72293f07` | `openaicodex` and `openaichatgpt` token requests do not follow redirects |
 | `014b3525257678a61d18d3b8607cd4b2a338a55b` | `MessageSanitizationOptions.StripProviderPartState`, always set by the AG-UI and Vercel AI adapters, drops native tool parts, part provider IDs, and unlisted `ProviderDetails` keys, keeping paired native tool searches |
 | `cac520ad1d459f478007bbf270d15a419817b76a` | `MarshalMessages` and `UnmarshalMessages` drop user info and digest query values in `provider_url`; in-memory `ModelResponse.ProviderURL` is unchanged |
+| `6ebd8bfa0aa9d956506b672f973e5ac68dea9ca8` | `openai.Settings.ReasoningDeadline` configures experimental persistent reasoning on Responses, adding the hosted `clock` tool, mapping `reasoning_deadline_exceeded` to `FinishReasonLength`, and round-tripping timing items while the deadline is set |
+| `cd81cb11810c4e3b143018dc86ad9e5c6ebec6c3` | OpenAI Responses normalizes `audio/x-m4a`, `application/ogg`, `audio/x-wav`, and `audio/mp3` to their registered media types for `input_audio`, and keeps Responses audio input on its own prefix list |
+| `1d407ac99dc33cc89938e57d757bd782b8106738` | OpenAI, Azure, xAI, and ElevenLabs realtime WebSocket dials refuse redirects to another scheme, host, or port |
+| `239b459b6c43e9ef0f8458cb8a3043585134c8cf` | OpenAI-compatible endpoints render mid-conversation system prompts as `<system>` user turns by default unless opted in with `openai.WithInlineSystemPrompts(true)`; `openai`, Azure OpenAI, Bedrock Mantle OpenAI Responses, Groq (except `gpt-oss`), and Hugging Face keep the native role, and `gpt-oss` merges leading system messages |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

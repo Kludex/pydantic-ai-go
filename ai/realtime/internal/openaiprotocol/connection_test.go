@@ -6,7 +6,9 @@ import (
 	"iter"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -742,4 +744,98 @@ func TestToolItemPruning(t *testing.T) {
 		t.Fatalf("a delete was written after close: %s", frame)
 	case <-time.After(50 * time.Millisecond):
 	}
+}
+
+func TestDialSocketRedirectPolicy(t *testing.T) {
+	var target string
+	landed := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/landed") {
+			landed++
+			socket, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			_ = socket.Close(websocket.StatusNormalClosure, "")
+			return
+		}
+		if r.URL.Path == "/loop" {
+			http.Redirect(w, r, "/loop", http.StatusTemporaryRedirect)
+			return
+		}
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("same origin succeeds", func(t *testing.T) {
+		landed = 0
+		target = "ws://127.0.0.1:" + parsed.Port() + "/landed"
+		socket, _, err := openaiprotocol.DialSocket(t.Context(), websocketEndpoint(server.URL)+"/start", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = socket.CloseNow()
+		if landed != 1 {
+			t.Fatalf("landed = %d, want 1", landed)
+		}
+	})
+
+	for name, location := range map[string]string{
+		"another host":   "ws://localhost:" + parsed.Port() + "/landed",
+		"another port":   "ws://127.0.0.1:" + strconv.Itoa(port+1) + "/landed",
+		"another scheme": "wss://127.0.0.1:" + parsed.Port() + "/landed",
+		"default port":   "ws://127.0.0.1/landed",
+		"default wss":    "wss://127.0.0.1/landed",
+	} {
+		t.Run(name, func(t *testing.T) {
+			landed = 0
+			target = location
+			_, _, err := openaiprotocol.DialSocket(t.Context(), websocketEndpoint(server.URL)+"/start", nil, server.Client())
+			if err == nil || !strings.Contains(err.Error(), "redirects to another scheme, host or port") {
+				t.Fatalf("err = %v, want redirect rejection", err)
+			}
+			if landed != 0 {
+				t.Fatalf("landed = %d, want 0", landed)
+			}
+		})
+	}
+
+	t.Run("redirect loop stops after 10", func(t *testing.T) {
+		_, _, err := openaiprotocol.DialSocket(t.Context(), websocketEndpoint(server.URL)+"/loop", nil, server.Client())
+		if err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") {
+			t.Fatalf("err = %v, want redirect limit error", err)
+		}
+	})
+
+	t.Run("default wss port rejected from tls server", func(t *testing.T) {
+		tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "wss://127.0.0.1/landed", http.StatusTemporaryRedirect)
+		}))
+		defer tlsServer.Close()
+		_, _, err := openaiprotocol.DialSocket(
+			t.Context(), "wss"+strings.TrimPrefix(tlsServer.URL, "https")+"/start", nil, tlsServer.Client(),
+		)
+		if err == nil || !strings.Contains(err.Error(), "redirects to another scheme, host or port") {
+			t.Fatalf("err = %v, want redirect rejection", err)
+		}
+	})
+
+	t.Run("preserves custom CheckRedirect", func(t *testing.T) {
+		target = "ws://127.0.0.1:" + parsed.Port() + "/landed"
+		client := *server.Client()
+		sentinel := errors.New("custom check")
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return sentinel }
+		_, _, err := openaiprotocol.DialSocket(t.Context(), websocketEndpoint(server.URL)+"/start", nil, &client)
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("err = %v, want %v", err, sentinel)
+		}
+	})
 }

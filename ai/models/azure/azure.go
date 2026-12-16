@@ -54,6 +54,8 @@ func NewModel(deployment string, config Config, opts ...openai.Option) (*openai.
 		if strings.HasPrefix(lower, "qwen-3-coder") {
 			opts = append([]openai.Option{openai.WithStrictToolSupport(false)}, opts...)
 		}
+	} else if !strings.HasPrefix(lower, "gpt-oss") {
+		opts = append([]openai.Option{openai.WithInlineSystemPrompts(true)}, opts...)
 	}
 	opts = append(
 		opts,
@@ -88,6 +90,10 @@ func NewResponsesModel(
 	provider, err := providerConfig(deployment, config, true)
 	if err != nil {
 		return nil, err
+	}
+	lower := strings.ToLower(deployment)
+	if _, ok := foundryFamilyCompatibility(lower); !ok && !strings.HasPrefix(lower, "gpt-oss") {
+		opts = append([]openai.Option{openai.WithInlineSystemPrompts(true)}, opts...)
 	}
 	opts = append(opts, openai.WithProvider(provider), openai.WithDeferredToolSupport(false))
 	return openai.NewResponsesModel(deployment, opts...), nil

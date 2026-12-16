@@ -17,6 +17,7 @@ import (
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/download"
+	"github.com/Kludex/pydantic-ai-go/ai/internal/inlinesystem"
 )
 
 // ResponsesModel calls the OpenAI Responses API, the successor to Chat
@@ -452,7 +453,8 @@ type responsesPromptCacheOptions struct {
 }
 
 type responsesReasoning struct {
-	Effort string `json:"effort,omitempty"`
+	Effort       string         `json:"effort,omitempty"`
+	Experimental map[string]any `json:"experimental,omitempty"`
 }
 
 type responsesText struct {
@@ -491,9 +493,13 @@ type responsesInput struct {
 	Outputs          any                         `json:"outputs,omitempty"`
 	Queries          []string                    `json:"queries,omitempty"`
 	ServerLabel      string                      `json:"server_label,omitempty"`
+	Raw              map[string]any              `json:"-"`
 }
 
 func (i responsesInput) MarshalJSON() ([]byte, error) {
+	if i.Raw != nil {
+		return json.Marshal(i.Raw)
+	}
 	type plain responsesInput
 	if i.Type != "reasoning" {
 		return json.Marshal(plain(i))
@@ -793,6 +799,9 @@ func (m *ResponsesModel) buildResponsesPayload(
 	ctx context.Context, msgs []ai.ModelMessage, params ai.ModelRequestParams, nativeDeferred bool,
 ) (*responsesRequest, error) {
 	ctx = download.WithRequestBudget(ctx)
+	if !openAISupportsInlineSystemPrompts(m.providerName, m.name, m.chatCompatibility) {
+		msgs, _ = inlinesystem.Rewrite(msgs)
+	}
 	params, err := ai.ResolveNativeToolPreferences(m, params)
 	if err != nil {
 		return nil, err
@@ -871,12 +880,15 @@ func (m *ResponsesModel) buildResponsesPayload(
 	if verbosity != "" {
 		req.Text = &responsesText{Verbosity: verbosity}
 	}
-	if reasoningEffort != "" {
+	persistent := responseSettings.ReasoningDeadline != ""
+	if persistent {
+		req.Reasoning = persistentReasoning(responseSettings.ReasoningDeadline)
+	} else if reasoningEffort != "" {
 		req.Reasoning = &responsesReasoning{Effort: reasoningEffort}
 	}
-	reasoningActive := reasoningEffort != "none" &&
+	reasoningActive := persistent || (reasoningEffort != "none" &&
 		(reasoningEffort != "" || m.chatCompatibility.ReasoningEnabledByDefault ||
-			openAIModelReasoningActive(m.name, reasoningEffort))
+			openAIModelReasoningActive(m.name, reasoningEffort)))
 	if reasoningActive && !m.chatCompatibility.SamplingWithReasoning {
 		req.Temperature = nil
 		req.TopP = nil
@@ -943,9 +955,10 @@ func (m *ResponsesModel) buildResponsesPayload(
 		strictSupport:             m.strictToolSupport,
 		phaseSupport:              responsesPhaseSupported(m.name, m.phaseSupport),
 		promptCacheBreakpoints:    promptCacheBreakpoints,
-		audioInput:                strings.HasPrefix(m.name, "gpt-6.3-astra"),
+		audioInput:                responsesAudioInputSupported(m.name),
 		responsesReasoningContent: m.chatCompatibility.ResponsesReasoningContent,
 		storeDisabled:             params.Settings.ExtraBody["store"] == false,
+		persistent:                persistent,
 		systemRole:                systemRole,
 	}
 	for _, msg := range trimOpenAICompactionMessages(msgs, m.providerName, params.Instructions) {
@@ -1091,6 +1104,9 @@ func (m *ResponsesModel) buildResponsesPayload(
 	} else if serverToolSearch {
 		req.Tools = append(req.Tools, responsesTool{Type: "tool_search"})
 	}
+	if persistent {
+		req.Tools = append(req.Tools, responsesTool{Type: "clock"})
+	}
 	if len(req.Tools) > 0 {
 		req.ParallelToolCalls = params.Settings.ParallelToolCalls
 	}
@@ -1187,6 +1203,16 @@ type responsesOutputItem struct {
 	Summary []struct {
 		Text string `json:"text"`
 	} `json:"summary"`
+	raw json.RawMessage
+}
+
+func (item *responsesOutputItem) UnmarshalJSON(data []byte) error {
+	type plain responsesOutputItem
+	if err := json.Unmarshal(data, (*plain)(item)); err != nil {
+		return err
+	}
+	item.raw = slices.Clone(data)
+	return nil
 }
 
 type responsesUsage struct {
@@ -1252,10 +1278,18 @@ func responsesPhaseSupported(modelName string, override *bool) bool {
 
 func openAIResponsesFinishReason(reason string) ai.FinishReason {
 	return map[string]ai.FinishReason{
-		"completed": ai.FinishReasonStop, "max_output_tokens": ai.FinishReasonLength,
-		"content_filter": ai.FinishReasonContentFilter, "cancelled": ai.FinishReasonError,
-		"failed": ai.FinishReasonError,
+		"completed":                   ai.FinishReasonStop,
+		"max_output_tokens":           ai.FinishReasonLength,
+		"reasoning_deadline_exceeded": ai.FinishReasonLength,
+		"content_filter":              ai.FinishReasonContentFilter,
+		"cancelled":                   ai.FinishReasonError,
+		"failed":                      ai.FinishReasonError,
 	}[reason]
+}
+
+// Keep Responses audio input on its own model prefix list, apart from GPT-6.3's other traits.
+func responsesAudioInputSupported(modelName string) bool {
+	return strings.HasPrefix(modelName, "gpt-6.3-astra")
 }
 
 func openAIResponsesState(status string, background bool) ai.ModelResponseState {
@@ -1517,6 +1551,10 @@ func modelResponseFromResponses(rr responsesResponse, includeRawAnnotations bool
 	refusal := ""
 	hasRefusal := false
 	for itemIndex, item := range rr.Output {
+		if timing, ok := persistentTimingPart(item.raw, "openai", timestamp); ok {
+			resp.Parts = append(resp.Parts, timing)
+			continue
+		}
 		switch item.Type {
 		case "message":
 			for _, content := range item.Content {

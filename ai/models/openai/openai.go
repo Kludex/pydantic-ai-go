@@ -148,6 +148,11 @@ type ChatCompatibility struct {
 	// sends later system prompts as <system>-tagged user text, for chat
 	// templates that accept a system message only at the start.
 	SingleSystemMessage bool
+	// InlineSystemPrompts controls whether mid-conversation system prompts go out
+	// as native system messages (true) or <system>-tagged user turns (false).
+	// Nil defaults to true for the openai provider and false for compatible endpoints,
+	// and always false for gpt-oss models.
+	InlineSystemPrompts *bool
 }
 
 // WithChatCompatibility configures OpenAI-compatible response and history
@@ -168,6 +173,15 @@ func WithChatCompatibility(compatibility ChatCompatibility) Option {
 	return func(model *Model) {
 		model.chatCompatibility = compatibility
 		model.chatCompatibility.FinishReasons = maps.Clone(finishReasons)
+	}
+}
+
+// WithInlineSystemPrompts controls whether mid-conversation system prompts go
+// out as native system messages (true) or <system>-tagged user turns (false).
+func WithInlineSystemPrompts(enabled bool) Option {
+	return func(model *Model) {
+		value := enabled
+		model.chatCompatibility.InlineSystemPrompts = &value
 	}
 }
 
@@ -594,7 +608,7 @@ func (m *Model) buildPayload(
 	ctx context.Context, msgs []ai.ModelMessage, params ai.ModelRequestParams,
 ) (*chatRequest, error) {
 	ctx = download.WithRequestBudget(ctx)
-	if m.chatCompatibility.SingleSystemMessage {
+	if !openAISupportsInlineSystemPrompts(m.providerName, m.name, m.chatCompatibility) {
 		msgs, _ = inlinesystem.Rewrite(msgs)
 	}
 	params, err := ai.ResolveNativeToolPreferences(m, params)
@@ -630,6 +644,9 @@ func (m *Model) buildPayload(
 	}
 	if responseSettings.annotationsConfigured {
 		return nil, fmt.Errorf("openai: include raw annotations is only supported by Responses")
+	}
+	if _, exists := settings.ExtraBody[reasoningDeadlineSetting]; exists {
+		return nil, fmt.Errorf("openai: reasoning deadline is only supported by Responses")
 	}
 	params.Settings = settings
 	var webSearchOptions *chatWebSearchOptions
@@ -886,7 +903,7 @@ func (m *Model) buildPayload(
 		}
 		req.Messages[index].Content = content[1:]
 	}
-	if m.chatCompatibility.SingleSystemMessage {
+	if m.chatCompatibility.SingleSystemMessage || openAIIsGPTOSSModel(m.name) {
 		req.Messages = mergeLeadingSystemMessages(req.Messages)
 	}
 	hasPromptCacheBreakpoint := false
@@ -1064,6 +1081,28 @@ func openAIModelReasoningActive(modelName, effort string) bool {
 	modelName = strings.TrimPrefix(strings.ToLower(modelName), "openai.")
 	return effort != "none" && (effort != "" || strings.HasPrefix(modelName, "gpt-5.6") ||
 		strings.HasPrefix(modelName, "gpt-5-search-api") || openAIIsGPT6Model(modelName))
+}
+
+// gpt-oss's reference chat template keeps only the first system message and treats
+// mid-conversation system turns weakly, so it merges leading system messages and
+// renders later ones as <system> user turns on every host unless explicitly opted in.
+func openAIIsGPTOSSModel(modelName string) bool {
+	name := strings.ToLower(modelName)
+	if idx := strings.LastIndexByte(name, '/'); idx >= 0 {
+		name = name[idx+1:]
+	}
+	name = strings.TrimPrefix(name, "openai.")
+	return strings.HasPrefix(name, "gpt-oss")
+}
+
+func openAISupportsInlineSystemPrompts(providerName, modelName string, compatibility ChatCompatibility) bool {
+	if compatibility.InlineSystemPrompts != nil {
+		return *compatibility.InlineSystemPrompts
+	}
+	if compatibility.SingleSystemMessage || openAIIsGPTOSSModel(modelName) {
+		return false
+	}
+	return providerName == "openai"
 }
 
 func openAIIsGPT6Model(modelName string) bool {

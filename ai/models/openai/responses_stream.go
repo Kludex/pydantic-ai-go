@@ -449,6 +449,7 @@ func (m *ResponsesModel) responsesEventStream(
 							return
 						}
 					}
+				case "reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output":
 				case "message":
 					if event.Item.Phase != "" {
 						textPhases[event.Item.ID] = event.Item.Phase
@@ -532,6 +533,32 @@ func (m *ResponsesModel) responsesEventStream(
 					return
 				}
 			case "response.output_item.done":
+				if timing, ok := persistentTimingPart(event.Item.raw, m.providerName, responseTimestamp); ok {
+					emittedParts = true
+					partID := "item:" + event.Item.ID
+					switch part := timing.(type) {
+					case ai.ThinkingPart:
+						if !yield(ai.ThinkingDeltaEvent{
+							PartID: partID, ID: part.ID, ProviderName: part.ProviderName,
+							ProviderDetails: part.ProviderDetails,
+						}, nil) {
+							return
+						}
+					case ai.NativeToolCallPart:
+						if !yield(ai.ToolCallStartEvent{
+							PartID: partID, ToolName: part.ToolName, ToolCallID: part.ToolCallID,
+							ID: part.ID, ProviderName: part.ProviderName,
+							ProviderDetails: part.ProviderDetails, Native: true,
+						}, nil) || !yield(ai.ToolCallDeltaEvent{PartID: partID, ArgsDelta: string(part.Args)}, nil) {
+							return
+						}
+					case ai.NativeToolReturnPart:
+						if !yield(ai.NativeToolReturnEvent{PartID: partID, Part: part}, nil) {
+							return
+						}
+					}
+					continue
+				}
 				if event.Item.Type == "function_call" {
 					partID := responsesToolPartID(event)
 					finalArguments, err := responsesDoneArguments(event.Item.Arguments)

@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/Kludex/pydantic-ai-go/ai/realtime"
-	"github.com/coder/websocket"
+	"github.com/Kludex/pydantic-ai-go/ai/realtime/internal/openaiprotocol"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 )
@@ -260,7 +260,7 @@ func (model *Model) Connect(ctx context.Context, params realtime.ConnectParams) 
 	defer cancel()
 	headers := http.Header{}
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(headers))
-	socket, response, err := websocket.Dial(handshakeCtx, signedURL, &websocket.DialOptions{HTTPHeader: headers, HTTPClient: model.client})
+	socket, response, err := openaiprotocol.DialSocket(handshakeCtx, signedURL, headers, model.client)
 	if err != nil {
 		if response != nil {
 			return nil, &APIError{StatusCode: response.StatusCode, Body: readBody(response), Model: model.agentID}

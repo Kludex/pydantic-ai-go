@@ -1422,3 +1422,36 @@ func TestPrepareInputDropsClientProviderPartState(t *testing.T) {
 		t.Fatalf("unexpected sanitized parts: %#v", parts)
 	}
 }
+
+func TestPrepareInputPreservesSafeAssistantProviderMetadata(t *testing.T) {
+	input := agui.RunAgentInput{Messages: []agui.Message{
+		{
+			ID: "assistant", Role: "assistant", Content: "checking",
+			EncryptedValue: `{"pydantic_ai":{"text":{"0":{"provider_name":"google","provider_details":{"thought_signature":"sig-text","citations":["dropped"]}}}}}`,
+			ToolCalls: []agui.ToolCall{{
+				ID: "call-1", Type: "function", Function: agui.ToolCallFunction{Name: "lookup", Arguments: `{}`},
+				EncryptedValue: `{"pydantic_ai":{"provider_name":"google","provider_details":{"thought_signature":"sig-call","secret":"dropped"}}}`,
+			}},
+		},
+		{ID: "tool-1", Role: "tool", ToolCallID: "call-1", Content: "done"},
+		{ID: "assistant-bad", Role: "assistant", Content: "plain", EncryptedValue: `{not-json`},
+		{ID: "assistant-no-zero", Role: "assistant", Content: "plain2", EncryptedValue: `{"pydantic_ai":{"text":{"1":{"provider_name":"google"}}}}`},
+		{ID: "assistant-no-text", Role: "assistant", Content: "plain3", EncryptedValue: `{"pydantic_ai":{"other":1}}`},
+		{ID: "user", Role: "user", Content: "continue"},
+	}}
+	_, history, _, err := agui.PrepareInput(input, ai.MessageSanitizationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := history[0].(ai.ModelResponse).Parts
+	text := parts[0].(ai.TextPart)
+	call := parts[1].(ai.ToolCallPart)
+	if text.ProviderName != "google" || text.ProviderDetails["thought_signature"] != "sig-text" ||
+		text.ProviderDetails["citations"] != nil {
+		t.Fatalf("unexpected text provider metadata: %#v", text)
+	}
+	if call.ProviderName != "google" || call.ProviderDetails["thought_signature"] != "sig-call" ||
+		call.ProviderDetails["secret"] != nil {
+		t.Fatalf("unexpected tool call provider metadata: %#v", call)
+	}
+}

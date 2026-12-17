@@ -1,13 +1,10 @@
 package ai
 
 import (
-	"crypto/sha256"
 	"fmt"
-	"math"
-	"math/big"
 	"slices"
-	"strconv"
-	"strings"
+
+	"github.com/Kludex/pydantic-ai-go/ai/internal/toolcallid"
 )
 
 // The prompt cache is keyed on request bytes, so results go out in call order however history stored them.
@@ -56,35 +53,16 @@ func resultToolCallID(part RequestPart) string {
 }
 
 // Replacements are assigned in history order, so an earlier ID never changes as the history grows.
-func fitToolCallIDs(messages []ModelMessage, length int) error {
-	replacements := make(map[string]string)
-	taken := make(map[string]struct{})
-	capacity := math.Pow(62, float64(length))
+func fitToolCallIDs(messages []ModelMessage, length int, restricted bool) error {
+	mapper := toolcallid.NewMapper(length, restricted)
 	fit := func(id string) (string, error) {
-		if id == "" {
-			return id, nil
-		}
-		if replacement, ok := replacements[id]; ok {
-			return replacement, nil
-		}
-		if float64(len(taken)) >= capacity {
+		replacement, ok := mapper.Fit(id)
+		if !ok {
 			return "", fmt.Errorf(
 				"ai: the message history has more distinct tool call IDs than fit in %d alphanumeric characters "+
 					"(the profile's ToolCallIDLength)", length,
 			)
 		}
-		replacement := id
-		if !fitsToolCallID(id, length) {
-			replacement = hashedToolCallID(id, length)
-		}
-		for attempt := 1; ; attempt++ {
-			if _, used := taken[replacement]; !used {
-				break
-			}
-			replacement = hashedToolCallID(id+"#"+strconv.Itoa(attempt), length)
-		}
-		replacements[id] = replacement
-		taken[replacement] = struct{}{}
 		return replacement, nil
 	}
 	var err error
@@ -97,8 +75,10 @@ func fitToolCallIDs(messages []ModelMessage, length int) error {
 					part.ToolCallID, err = fit(part.ToolCallID)
 					message.Parts[index] = part
 				case RetryPromptPart:
-					part.ToolCallID, err = fit(part.ToolCallID)
-					message.Parts[index] = part
+					if part.ToolName != "" || part.ToolCallID != "" {
+						part.ToolCallID, err = fit(part.ToolCallID)
+						message.Parts[index] = part
+					}
 				}
 				if err != nil {
 					return err
@@ -116,21 +96,4 @@ func fitToolCallIDs(messages []ModelMessage, length int) error {
 		}
 	}
 	return nil
-}
-
-const toolCallIDAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-
-func fitsToolCallID(id string, length int) bool {
-	return len(id) == length && strings.Trim(id, toolCallIDAlphabet) == ""
-}
-
-func hashedToolCallID(id string, length int) string {
-	sum := sha256.Sum256([]byte(id))
-	number, base, remainder := new(big.Int).SetBytes(sum[:]), big.NewInt(62), new(big.Int)
-	digits := make([]byte, length)
-	for index := range digits {
-		number.DivMod(number, base, remainder)
-		digits[index] = toolCallIDAlphabet[remainder.Int64()]
-	}
-	return string(digits)
 }

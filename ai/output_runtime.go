@@ -280,6 +280,9 @@ func (r *run[Deps, Output]) decodeOutput(rawOutput any, structured bool) (decode
 		}
 		return decodedOutput{value: rawOutput.(Output)}, nil
 	}
+	if text, ok := rawOutput.(string); ok {
+		rawOutput = stripMarkdownFences(text, false)
+	}
 	raw, err := outputBytes(rawOutput)
 	if err != nil {
 		return decodedOutput{}, err

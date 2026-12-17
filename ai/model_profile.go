@@ -36,6 +36,11 @@ type ModelProfile struct {
 	// a tool call ID. Zero accepts any ID. Requests replace IDs that do not fit with stable
 	// hashes that do, and the stored history keeps the original IDs.
 	ToolCallIDLength int
+	// RestrictsToolCallIDCharacters reports that the model only accepts tool call IDs made of
+	// ASCII letters, digits, underscores, and hyphens. Requests replace any other ID, including
+	// an empty ID, with a stable 24-character alphanumeric hash while keeping stored history
+	// unchanged. ToolCallIDLength takes precedence when both are set.
+	RestrictsToolCallIDCharacters bool
 	// RejectsUnpairedToolCalls reports that the API rejects a tool call with no result, or a
 	// result that names no call. Requests then pair tool-search history translated from another
 	// provider: a result naming no call takes the ID of the oldest unanswered call in its

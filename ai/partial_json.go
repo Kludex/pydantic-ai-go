@@ -3,16 +3,41 @@ package ai
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
+	"strings"
 
 	"github.com/Kludex/pydantic-ai-go/ai/internal/schema"
 )
+
+var (
+	markdownFencesPattern       = regexp.MustCompile("(?s)```(?:\\w+)?\\r?\\n(\\{.*?\\})\\s*(?:\\r?\\n?```|\\z)")
+	markdownFenceOpeningPattern = regexp.MustCompile("```(?:\\w+)?\\r?\\n\\{")
+)
+
+func stripMarkdownFences(text string, allowPartial bool) string {
+	if strings.HasPrefix(text, "{") {
+		return text
+	}
+	opening := markdownFenceOpeningPattern.FindStringIndex(text)
+	if opening == nil {
+		return text
+	}
+	rest := text[opening[0]:]
+	if match := markdownFencesPattern.FindStringSubmatchIndex(rest); match != nil && match[0] == 0 {
+		return rest[match[2]:match[3]]
+	}
+	if allowPartial && markdownFenceOpeningPattern.FindStringIndex(text[opening[1]:]) == nil {
+		return text[opening[1]-1:]
+	}
+	return text
+}
 
 func decodePartialJSON(
 	raw string,
 	validator *schema.Validator,
 	decode func([]byte) (decodedOutput, error),
 ) (decodedOutput, bool) {
-	data := bytes.TrimSpace([]byte(raw))
+	data := bytes.TrimSpace([]byte(stripMarkdownFences(raw, true)))
 	for end := len(data); end > 0; end-- {
 		candidate, ok := closeJSONPrefix(data[:end])
 		if !ok {

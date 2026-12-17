@@ -422,3 +422,83 @@ func TestPrepareModelMessagesRejectsToolCallIDLengthWithoutRoom(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareModelMessagesFitsToolCallIDsToRestrictedCharacters(t *testing.T) {
+	ids := []string{
+		"toolu_01A09q90qw90lq917835lq9",
+		"call_abc-123",
+		"call_1__thought__Eo0B+fx/gA=",
+		"functions.get_weather:0",
+		"callé",
+		"",
+	}
+	response := ai.ModelResponse{}
+	request := ai.ModelRequest{}
+	for _, id := range ids {
+		response.Parts = append(response.Parts, ai.ToolCallPart{ToolName: "a", ToolCallID: id})
+		request.Parts = append(request.Parts, ai.ToolReturnPart{ToolName: "a", Content: "A", ToolCallID: id})
+	}
+	request.Parts = append(request.Parts, ai.RetryPromptPart{Content: "output invalid"})
+	history := []ai.ModelMessage{
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "go"}}}, response, request,
+	}
+	model := ai.NewProfiledModel(fakes.NewTestModel(), ai.ModelProfile{
+		DefaultOutputMode:             ai.OutputModeTool,
+		RestrictsToolCallIDCharacters: true,
+	})
+
+	prepared, err := ai.PrepareModelMessages(model, history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"call:toolu_01A09q90qw90lq917835lq9",
+		"call:call_abc-123",
+		"call:sdWAZVXccWJ1QFpqHo7xL1ic",
+		"call:CxFlQMzsucA9W6BzTpwFQFHP",
+		"call:8Rc3Tm7nbjVZ2Ay2e9S11jNj",
+		"call:5IxLHpeEWjUSnpuggYAkGEii",
+		"return:toolu_01A09q90qw90lq917835lq9",
+		"return:call_abc-123",
+		"return:sdWAZVXccWJ1QFpqHo7xL1ic",
+		"return:CxFlQMzsucA9W6BzTpwFQFHP",
+		"return:8Rc3Tm7nbjVZ2Ay2e9S11jNj",
+		"return:5IxLHpeEWjUSnpuggYAkGEii",
+		"retry:",
+	}
+	if got := preparedToolCallIDs(prepared); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("prepared IDs = %q, want %q", got, want)
+	}
+	if got := preparedToolCallIDs(history)[2]; got != "call:call_1__thought__Eo0B+fx/gA=" {
+		t.Fatalf("stored history changed: %q", got)
+	}
+
+	both := ai.NewProfiledModel(fakes.NewTestModel(), ai.ModelProfile{
+		DefaultOutputMode:             ai.OutputModeTool,
+		ToolCallIDLength:              9,
+		RestrictsToolCallIDCharacters: true,
+	})
+	lengthOnly := ai.NewProfiledModel(fakes.NewTestModel(), ai.ModelProfile{
+		DefaultOutputMode: ai.OutputModeTool,
+		ToolCallIDLength:  9,
+	})
+	gotBoth, err := ai.PrepareModelMessages(both, history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotLength, err := ai.PrepareModelMessages(lengthOnly, history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(preparedToolCallIDs(gotBoth), " ") != strings.Join(preparedToolCallIDs(gotLength), " ") {
+		t.Fatalf("ToolCallIDLength did not take precedence: %v vs %v", preparedToolCallIDs(gotBoth), preparedToolCallIDs(gotLength))
+	}
+
+	wide := ai.NewProfiledModel(fakes.NewTestModel(), ai.ModelProfile{
+		DefaultOutputMode: ai.OutputModeTool,
+		ToolCallIDLength:  12,
+	})
+	if _, err := ai.PrepareModelMessages(wide, history); err != nil {
+		t.Fatalf("large ToolCallIDLength failed: %v", err)
+	}
+}

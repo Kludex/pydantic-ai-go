@@ -57,6 +57,13 @@ func TransformStreamWithConfig(stream ai.EventStream, config StreamConfig) iter.
 					}
 					return
 				}
+				var filtered *ai.ContentFilterError
+				if errors.As(eventErr, &filtered) {
+					if yield(Chunk{Type: ChunkFinish, FinishReason: "content-filter"}, nil) {
+						yield(Chunk{Type: ChunkDone}, nil)
+					}
+					return
+				}
 				yield(Chunk{Type: ChunkError, ErrorText: eventErr.Error()}, eventErr)
 				return
 			}

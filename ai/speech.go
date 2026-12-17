@@ -14,9 +14,9 @@ import (
 // PrepareModelMessages converts realtime speech history into content a standard model can consume.
 // It translates tool-search history another provider ran natively into local tool calls and results,
 // and sends the tool results answering a response in the order of its calls, and replaces tool
-// call IDs that do not fit the profile's ToolCallIDLength. It returns a detached history and leaves
-// the durable history unchanged. Composite dispatchers may defer conversion so each selected child
-// applies its own profile.
+// call IDs that do not fit the profile's ToolCallIDLength or RestrictsToolCallIDCharacters. It
+// returns a detached history and leaves the durable history unchanged. Composite dispatchers may
+// defer conversion so each selected child applies its own profile.
 func PrepareModelMessages(model Model, messages []ModelMessage) ([]ModelMessage, error) {
 	return prepareModelMessages(model, messages, nil)
 }
@@ -55,8 +55,8 @@ func prepareModelMessages(
 	if profile.RejectsUnpairedToolCalls {
 		messages = repairTranslatedToolSearchCalls(messages, untranslated, nativeSearchProvider)
 	}
-	if profile.ToolCallIDLength > 0 {
-		if err := fitToolCallIDs(messages, profile.ToolCallIDLength); err != nil {
+	if profile.ToolCallIDLength > 0 || profile.RestrictsToolCallIDCharacters {
+		if err := fitToolCallIDs(messages, profile.ToolCallIDLength, profile.RestrictsToolCallIDCharacters); err != nil {
 			return nil, err
 		}
 	}

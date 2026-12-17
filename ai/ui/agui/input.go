@@ -280,7 +280,10 @@ func convertMessages(messages []Message, preserveFileData bool) ([]ai.ModelMessa
 			}
 			parts := make([]ai.ResponsePart, 0, len(message.ToolCalls)+1)
 			if content != "" {
-				parts = append(parts, ai.TextPart{Content: content})
+				providerName, providerDetails := encryptedTextProviderMetadata(message.EncryptedValue)
+				parts = append(parts, ai.TextPart{
+					Content: content, ProviderName: providerName, ProviderDetails: providerDetails,
+				})
 			}
 			for _, call := range message.ToolCalls {
 				if call.ID == "" || call.Function.Name == "" {
@@ -301,9 +304,10 @@ func convertMessages(messages []Message, preserveFileData bool) ([]ai.ModelMessa
 						ProviderName: providerName, ToolKind: kind,
 					})
 				} else {
+					providerName, providerDetails := encryptedToolCallProviderMetadata(call.EncryptedValue)
 					parts = append(parts, ai.ToolCallPart{
 						ToolName: call.Function.Name, ToolCallID: call.ID, Args: append(json.RawMessage(nil), args...),
-						ToolKind: kind,
+						ToolKind: kind, ProviderName: providerName, ProviderDetails: providerDetails,
 					})
 				}
 			}
@@ -411,6 +415,47 @@ func encryptedToolMetadata(value string) (ai.ToolPartKind, ai.ToolReturnOutcome)
 		outcome = ""
 	}
 	return kind, outcome
+}
+
+func encryptedTextProviderMetadata(value string) (string, map[string]any) {
+	namespace := encryptedNamespace(value)
+	entries, ok := namespace["text"].(map[string]any)
+	if !ok {
+		return "", nil
+	}
+	entry, ok := entries["0"].(map[string]any)
+	if !ok {
+		return "", nil
+	}
+	return partProviderMetadata(entry)
+}
+
+func encryptedToolCallProviderMetadata(value string) (string, map[string]any) {
+	return partProviderMetadata(encryptedNamespace(value))
+}
+
+func encryptedNamespace(value string) map[string]any {
+	if value == "" {
+		return nil
+	}
+	var envelope map[string]any
+	if json.Unmarshal([]byte(value), &envelope) != nil {
+		return nil
+	}
+	namespace, _ := envelope["pydantic_ai"].(map[string]any)
+	return namespace
+}
+
+func partProviderMetadata(payload map[string]any) (string, map[string]any) {
+	if len(payload) == 0 {
+		return "", nil
+	}
+	providerName, _ := payload["provider_name"].(string)
+	var providerDetails map[string]any
+	if details, ok := payload["provider_details"].(map[string]any); ok {
+		providerDetails = cloneMap(details)
+	}
+	return providerName, providerDetails
 }
 
 func nativeToolCallID(value string) (string, string, bool) {

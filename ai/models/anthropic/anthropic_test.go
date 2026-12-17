@@ -3659,3 +3659,62 @@ func TestAnthropicRequestScopedSystemPrompts(t *testing.T) {
 		t.Fatalf("a resumed response lost its cache breakpoint: %#v", wire)
 	}
 }
+
+func TestAnthropicForeignToolCallIDsAreHashed(t *testing.T) {
+	if !anthropic.NewModel("claude-sonnet-4-5").ModelProfile().RestrictsToolCallIDCharacters {
+		t.Fatal("direct Anthropic model should restrict tool call ID characters by default")
+	}
+	if anthropic.NewModel("claude-sonnet-4-5", anthropic.WithRestrictsToolCallIDCharacters(false)).
+		ModelProfile().RestrictsToolCallIDCharacters {
+		t.Fatal("WithRestrictsToolCallIDCharacters(false) did not opt out")
+	}
+	legacy := anthropic.NewLegacyBedrockModel("anthropic.claude-sonnet-4-5", anthropic.LegacyBedrockConfig{
+		Client: valueLegacyBedrockClient{},
+	})
+	if legacy.ModelProfile().RestrictsToolCallIDCharacters {
+		t.Fatal("legacy Bedrock model should not restrict tool call ID characters by default")
+	}
+
+	var captured map[string]any
+	model := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &captured)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`))
+	})
+
+	geminiID := "call_5076186143709904954__thought__Eo0BCooB+fx/gA=="
+	history := []ai.ModelMessage{
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Content: "weather"}}},
+		ai.ModelResponse{Parts: []ai.ResponsePart{
+			ai.ToolCallPart{ToolName: "weather", ToolCallID: geminiID, Args: json.RawMessage(`{"city":"Paris"}`)},
+			ai.ToolCallPart{ToolName: "weather", ToolCallID: "toolu_01A-9q", Args: json.RawMessage(`{"city":"Rome"}`)},
+			ai.ToolCallPart{ToolName: "retry_tool", ToolCallID: "functions.retry:0", Args: json.RawMessage(`{}`)},
+		}},
+		ai.ModelRequest{Parts: []ai.RequestPart{
+			ai.ToolReturnPart{ToolName: "weather", ToolCallID: geminiID, Content: "21C"},
+			ai.ToolReturnPart{ToolName: "weather", ToolCallID: "toolu_01A-9q", Content: "25C"},
+			ai.RetryPromptPart{ToolName: "retry_tool", ToolCallID: "functions.retry:0", Content: "bad args"},
+		}},
+	}
+	if _, err := model.Request(t.Context(), history, ai.ModelRequestParams{}); err != nil {
+		t.Fatal(err)
+	}
+	wireMessages := captured["messages"].([]any)
+	assistantBlocks := wireMessages[1].(map[string]any)["content"].([]any)
+	resultBlocks := wireMessages[2].(map[string]any)["content"].([]any)
+	gotGeminiID := assistantBlocks[0].(map[string]any)["id"].(string)
+	gotValidID := assistantBlocks[1].(map[string]any)["id"].(string)
+	gotRetryID := assistantBlocks[2].(map[string]any)["id"].(string)
+	if gotGeminiID == geminiID || len(gotGeminiID) != 24 ||
+		gotValidID != "toolu_01A-9q" ||
+		gotRetryID == "functions.retry:0" || len(gotRetryID) != 24 ||
+		resultBlocks[0].(map[string]any)["tool_use_id"] != gotGeminiID ||
+		resultBlocks[1].(map[string]any)["tool_use_id"] != "toolu_01A-9q" ||
+		resultBlocks[2].(map[string]any)["tool_use_id"] != gotRetryID {
+		t.Fatalf("unexpected Anthropic wire IDs: assistant=%#v results=%#v", assistantBlocks, resultBlocks)
+	}
+	if history[1].(ai.ModelResponse).Parts[0].(ai.ToolCallPart).ToolCallID != geminiID {
+		t.Fatal("direct Request mutated caller history")
+	}
+}

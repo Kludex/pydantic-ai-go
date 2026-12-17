@@ -2,6 +2,7 @@ package ai_test
 
 import (
 	"context"
+	"iter"
 	"strings"
 	"testing"
 
@@ -138,6 +139,120 @@ func TestPromptedOutputStreaming(t *testing.T) {
 		len(outputs) == 0 || outputs[len(outputs)-1].City != "Oslo" {
 		t.Fatalf("unexpected prompted stream: outputs=%+v result=%+v", outputs, stream.Result())
 	}
+}
+
+func TestPromptedAndNativeFencedPartialStreaming(t *testing.T) {
+	type cityLocation struct {
+		City    string `json:"city"`
+		Country string `json:"country,omitempty"`
+	}
+	for name, mode := range map[string]ai.OutputMode{
+		"prompted": ai.OutputModePrompted,
+		"native":   ai.OutputModeNative,
+	} {
+		t.Run(name, func(t *testing.T) {
+			partialReceived := make(chan struct{}, 1)
+			model := newStreamingModel(func([]ai.ModelMessage) []ai.ModelStreamEvent {
+				return nil
+			})
+			gated := &gatedFencedStreamingModel{Model: model, partialReceived: partialReceived}
+			agent := ai.NewAgent[deps, cityLocation](gated, ai.WithOutputMode(mode))
+			stream := agent.RunStream(t.Context(), "go", deps{})
+			var outputs []cityLocation
+			for output, err := range stream.Outputs() {
+				if err != nil {
+					t.Fatal(err)
+				}
+				outputs = append(outputs, output)
+				select {
+				case partialReceived <- struct{}{}:
+				default:
+				}
+			}
+			want := []cityLocation{
+				{City: "Mexico"},
+				{City: "Mexico City", Country: "Mexico"},
+				{City: "Mexico City", Country: "Mexico"},
+			}
+			if len(outputs) != len(want) || outputs[0] != want[0] || outputs[1] != want[1] || outputs[2] != want[2] {
+				t.Fatalf("unexpected fenced partial outputs: got %+v, want %+v", outputs, want)
+			}
+		})
+	}
+
+	t.Run("multiple open fences are not stripped", func(t *testing.T) {
+		model := newStreamingModel(func([]ai.ModelMessage) []ai.ModelStreamEvent {
+			return []ai.ModelStreamEvent{
+				ai.TextDeltaEvent{PartID: "text", Delta: "```json\n{\"city\":\"A\"\n```json\n{\"city\":\"B\""},
+				ai.TextDeltaEvent{PartID: "text", Delta: "}\n```"},
+				ai.FinishEvent{},
+			}
+		})
+		agent := ai.NewAgent[deps, cityLocation](model, ai.WithOutputMode(ai.OutputModePrompted))
+		stream := agent.RunStream(t.Context(), "go", deps{})
+		var got error
+		for _, err := range stream.Outputs() {
+			if err != nil {
+				got = err
+			}
+		}
+		if got == nil {
+			t.Fatal("expected malformed multi-fence output to fail final validation")
+		}
+	})
+
+	t.Run("truncated open fence fails non-streaming validation", func(t *testing.T) {
+		model := fakes.NewFunctionModel(func(
+			context.Context, []ai.ModelMessage, ai.ModelRequestParams,
+		) (*ai.ModelResponse, error) {
+			return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "```json\n{\"city\": \"Mexico"}}}, nil
+		})
+		agent := ai.NewAgent[deps, cityLocation](
+			model, ai.WithOutputMode(ai.OutputModePrompted), ai.WithMaxRetries(0),
+		)
+		if _, err := agent.Run(t.Context(), "go", deps{}); err == nil {
+			t.Fatal("expected truncated open fence to fail final validation")
+		}
+	})
+
+	t.Run("complete fenced response passes non-streaming validation", func(t *testing.T) {
+		model := fakes.NewFunctionModel(func(
+			context.Context, []ai.ModelMessage, ai.ModelRequestParams,
+		) (*ai.ModelResponse, error) {
+			return &ai.ModelResponse{
+				Parts: []ai.ResponsePart{ai.TextPart{Content: "```json\r\n{\"city\":\"Lisbon\"}\r\n```"}},
+			}, nil
+		})
+		agent := ai.NewAgent[deps, cityLocation](model, ai.WithOutputMode(ai.OutputModePrompted))
+		result, err := agent.Run(t.Context(), "go", deps{})
+		if err != nil || result.Output.City != "Lisbon" {
+			t.Fatalf("unexpected fenced result=%+v err=%v", result, err)
+		}
+	})
+}
+
+type gatedFencedStreamingModel struct {
+	ai.Model
+	partialReceived <-chan struct{}
+}
+
+func (m *gatedFencedStreamingModel) StreamRequest(
+	ctx context.Context, _ []ai.ModelMessage, _ ai.ModelRequestParams,
+) (iter.Seq2[ai.ModelStreamEvent, error], error) {
+	return func(yield func(ai.ModelStreamEvent, error) bool) {
+		if !yield(ai.TextDeltaEvent{PartID: "text", Delta: "```json\n{\"city\": \"Mexico"}, nil) {
+			return
+		}
+		select {
+		case <-m.partialReceived:
+		case <-ctx.Done():
+			return
+		}
+		if !yield(ai.TextDeltaEvent{PartID: "text", Delta: " City\", \"country\": \"Mexico\"}\n```"}, nil) {
+			return
+		}
+		yield(ai.FinishEvent{}, nil)
+	}, nil
 }
 
 func TestPromptedOutputTemplateCannotBeEmpty(t *testing.T) {

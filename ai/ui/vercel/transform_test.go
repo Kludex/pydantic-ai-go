@@ -714,6 +714,31 @@ func TestTransformErrors(t *testing.T) {
 	if chunks[len(chunks)-2].Reason != "The agent run timed out." {
 		t.Fatalf("unexpected timeout chunks: %#v", chunks)
 	}
+
+	filtered := ai.EventStream(func(yield func(ai.StreamEvent, error) bool) {
+		yield(ai.PartStartEvent{PartID: "t", Part: ai.ThinkingPart{Content: "refuse"}}, nil)
+		yield(ai.PartEndEvent{PartID: "t", Part: ai.ThinkingPart{Content: "refuse"}}, nil)
+		yield(nil, ai.NewContentFilterError("blocked", ai.ModelResponse{FinishReason: ai.FinishReasonContentFilter}))
+	})
+	chunks = nil
+	for chunk, err := range vercel.TransformStreamWithConfig(filtered, vercel.StreamConfig{SDKVersion: 6}) {
+		if err != nil {
+			t.Fatalf("content filter error should not emit error: %v", err)
+		}
+		chunks = append(chunks, chunk)
+	}
+	if len(chunks) < 2 || chunks[len(chunks)-2].Type != vercel.ChunkFinish ||
+		chunks[len(chunks)-2].FinishReason != "content-filter" || chunks[len(chunks)-1].Type != vercel.ChunkDone {
+		t.Fatalf("unexpected content filter chunks: %#v", chunks)
+	}
+	for _, chunk := range chunks {
+		if chunk.Type == vercel.ChunkError {
+			t.Fatalf("unexpected error chunk for ContentFilterError: %#v", chunks)
+		}
+	}
+	vercel.TransformStreamWithConfig(filtered, vercel.StreamConfig{SDKVersion: 6})(func(chunk vercel.Chunk, _ error) bool {
+		return chunk.Type != vercel.ChunkFinish
+	})
 }
 
 func TestTransformConsumerStops(t *testing.T) {

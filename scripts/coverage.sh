@@ -21,6 +21,7 @@ packages=(
     ./ai/internal/settingwarnings
     ./ai/internal/sse
     ./ai/internal/thinking
+    ./ai/internal/toolcallid
     ./ai/images
     ./ai/images/fakes
     ./ai/images/google
@@ -110,6 +111,8 @@ for pkg in "${packages[@]}"; do
     elif [ "$pkg" = "./ai/internal/thinking" ]; then
         go test ./ai/models/anthropic ./ai/models/bedrock ./ai/models/deepseek ./ai/models/together ./ai/models/vllm \
             -coverpkg="$pkg" -coverprofile="$profile" > /dev/null
+    elif [ "$pkg" = "./ai/internal/toolcallid" ]; then
+        go test ./ai ./ai/models/anthropic -coverpkg="$pkg" -coverprofile="$profile" > /dev/null
     else
         go test "$pkg" -coverprofile="$profile" > /dev/null
     fi

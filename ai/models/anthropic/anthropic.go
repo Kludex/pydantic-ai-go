@@ -22,6 +22,7 @@ import (
 	"github.com/Kludex/pydantic-ai-go/ai/internal/download"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/promptcache"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/thinking"
+	"github.com/Kludex/pydantic-ai-go/ai/internal/toolcallid"
 )
 
 const defaultMaxTokens = 16384
@@ -36,6 +37,7 @@ type Model struct {
 	deferredToolSupport bool
 	carryThinking       bool
 	requestScoped       bool
+	restrictToolCallIDs *bool
 	schemaWarning       func(SchemaWarning)
 	defaultSettings     ai.ModelSettings
 	legacyBedrockClient LegacyBedrockClient
@@ -58,7 +60,15 @@ func (m *Model) ModelProfile() ai.ModelProfile {
 		ContextWindow:                      m.contextWindow,
 		DefaultCacheRetention:              5 * time.Minute,
 		RejectsUnpairedToolCalls:           m.legacyBedrockClient == nil,
+		RestrictsToolCallIDCharacters:      m.restrictsToolCallIDCharacters(),
 	}
+}
+
+func (m *Model) restrictsToolCallIDCharacters() bool {
+	if m.restrictToolCallIDs != nil {
+		return *m.restrictToolCallIDs
+	}
+	return m.legacyBedrockClient == nil
 }
 
 // supportsAutomaticCaching reports whether the API takes the top-level
@@ -135,6 +145,14 @@ func WithRequestScopedSystemPrompts(enabled bool) Option {
 // caching yet, or disable it for an Anthropic-compatible gateway that rejects it.
 func WithAutomaticCaching(enabled bool) Option {
 	return func(m *Model) { m.automaticCaching = &enabled }
+}
+
+// WithRestrictsToolCallIDCharacters overrides whether tool call IDs containing
+// characters outside [a-zA-Z0-9_-] are replaced with stable hashes in outgoing
+// requests. Enabled by default for the direct Anthropic API and disabled for
+// legacy Bedrock.
+func WithRestrictsToolCallIDCharacters(enabled bool) Option {
+	return func(m *Model) { m.restrictToolCallIDs = &enabled }
 }
 
 // SchemaWarning describes a lossy strict-schema conversion.
@@ -1477,6 +1495,9 @@ func (m *Model) buildPayload(
 		}
 	}
 	trimmedMessages, compaction := trimAnthropicCompactionMessages(msgs, params.Instructions)
+	if m.restrictsToolCallIDCharacters() {
+		trimmedMessages = fitAnthropicToolCallIDs(trimmedMessages)
+	}
 	var searchTool *ai.ToolDefinition
 	for _, tool := range params.Tools {
 		if tool.ToolKind == ai.ToolPartKindToolSearch {
@@ -2085,6 +2106,46 @@ func trimAnthropicCompactionMessages(messages []ai.ModelMessage, instructions st
 		}
 	}
 	return messages, false
+}
+
+// fitAnthropicToolCallIDs fits IDs when a caller reaches Model.Request directly
+// or continues a suspended response without PrepareModelMessages.
+func fitAnthropicToolCallIDs(messages []ai.ModelMessage) []ai.ModelMessage {
+	mapper := toolcallid.NewMapper(0, true)
+	fitted := make([]ai.ModelMessage, len(messages))
+	for index, message := range messages {
+		switch message := message.(type) {
+		case ai.ModelRequest:
+			parts := slices.Clone(message.Parts)
+			for partIndex, part := range parts {
+				switch part := part.(type) {
+				case ai.ToolReturnPart:
+					part.ToolCallID, _ = mapper.Fit(part.ToolCallID)
+					parts[partIndex] = part
+				case ai.RetryPromptPart:
+					if part.ToolName != "" || part.ToolCallID != "" {
+						part.ToolCallID, _ = mapper.Fit(part.ToolCallID)
+						parts[partIndex] = part
+					}
+				}
+			}
+			message.Parts = parts
+			fitted[index] = message
+		case ai.ModelResponse:
+			parts := slices.Clone(message.Parts)
+			for partIndex, part := range parts {
+				if call, ok := part.(ai.ToolCallPart); ok {
+					call.ToolCallID, _ = mapper.Fit(call.ToolCallID)
+					parts[partIndex] = call
+				}
+			}
+			message.Parts = parts
+			fitted[index] = message
+		default:
+			fitted[index] = message
+		}
+	}
+	return fitted
 }
 
 func convertResponse(

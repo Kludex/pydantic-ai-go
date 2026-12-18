@@ -671,7 +671,7 @@ func TestStreamProtocolErrors(t *testing.T) {
 		want   string
 	}{
 		{name: "malformed", chunks: []string{`not json`}, want: "parse stream chunk"},
-		{name: "file data", chunks: []string{`{"candidates":[{"content":{"parts":[{"fileData":{"mimeType":"image/png","fileUri":"gs://bucket/image.png"}}]}}]}`}, want: "file-data output"},
+		{name: "file data", chunks: []string{`{"candidates":[{"content":{"parts":[{"fileData":{"mimeType":"image/png","fileUri":"gs://bucket/image.png"}}]}}]}`}, want: "unsupported response part"},
 		{name: "malformed part", chunks: []string{`{"candidates":[{"content":{"parts":[1]}}]}`}, want: "parse stream chunk"},
 		{name: "empty", want: "without a response"},
 	}
@@ -1240,5 +1240,34 @@ func TestGoogleStreamFunctionCallsInSeparateChunks(t *testing.T) {
 	}
 	if !slices.Equal(calls, want) {
 		t.Fatalf("tool calls = %v, want %v", calls, want)
+	}
+}
+
+func TestGoogleUnsupportedResponsePartsFailInStaticAndStreamedPaths(t *testing.T) {
+	parts := map[string]string{
+		"nameless function call": `{"functionCall":{"args":{"a":1}}}`,
+		"function response":      `{"functionResponse":{"name":"call","response":{}}}`,
+		"signed file data":       `{"fileData":{"mimeType":"image/png","fileUri":"gs://bucket/a.png"},"thoughtSignature":"sig"}`,
+	}
+	for name, rawPart := range parts {
+		body := `{"candidates":[{"content":{"parts":[` + rawPart + `]}}]}`
+		t.Run(name+"/static", func(t *testing.T) {
+			model := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			})
+			_, err := model.Request(t.Context(), nil, ai.ModelRequestParams{})
+			var unexpected *ai.UnexpectedModelBehaviorError
+			if !errors.As(err, &unexpected) {
+				t.Fatalf("expected UnexpectedModelBehaviorError, got %v", err)
+			}
+		})
+		t.Run(name+"/stream", func(t *testing.T) {
+			model := newServer(t, googleSSE(t, []string{body}))
+			_, err := collectGoogleStream(t, model, ai.ModelRequestParams{})
+			var unexpected *ai.UnexpectedModelBehaviorError
+			if !errors.As(err, &unexpected) {
+				t.Fatalf("expected UnexpectedModelBehaviorError, got %v", err)
+			}
+		})
 	}
 }

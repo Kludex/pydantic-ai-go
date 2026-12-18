@@ -1221,3 +1221,42 @@ func TestStopSequencesDroppedForModelsThatRejectThem(t *testing.T) {
 		})
 	}
 }
+
+func TestToolResultJSONWrapsNonObjects(t *testing.T) {
+	for name, test := range map[string]struct {
+		content any
+		want    string
+	}{
+		"object":      {content: map[string]any{"temperature": 20}, want: `{"temperature":20}`},
+		"null":        {content: nil, want: `null`},
+		"array":       {content: []string{"a", "b"}, want: `{"return_value":["a","b"]}`},
+		"empty array": {content: []string{}, want: `{"return_value":[]}`},
+		"number":      {content: 42, want: `{"return_value":42}`},
+		"bool":        {content: true, want: `{"return_value":true}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got string
+			client := &fakeClient{converse: func(
+				input *bedrockruntime.ConverseInput, _ ...func(*bedrockruntime.Options),
+			) (*bedrockruntime.ConverseOutput, error) {
+				result := input.Messages[0].Content[0].(*types.ContentBlockMemberToolResult).Value
+				encoded, err := result.Content[0].(*types.ToolResultContentBlockMemberJson).Value.MarshalSmithyDocument()
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = string(encoded)
+				return completeOutput(types.StopReasonEndTurn), nil
+			}}
+			model := bedrock.NewModel("mistral.mistral-large-3-675b-instruct", bedrock.WithClient(client))
+			messages := []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{
+				ai.ToolReturnPart{ToolCallID: "call-1", Content: test.content},
+			}}}
+			if _, err := model.Request(t.Context(), messages, ai.ModelRequestParams{}); err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("toolResult json = %s, want %s", got, test.want)
+			}
+		})
+	}
+}

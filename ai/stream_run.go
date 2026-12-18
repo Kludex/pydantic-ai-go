@@ -240,6 +240,9 @@ func (a *Agent[Deps, Output]) runStreamPrompt(
 			model = cfg.model
 		}
 		capabilities := append(slices.Clone(a.capabilities), cfg.capabilities...)
+		if !hasInstrumentationCapability(capabilities) {
+			ctx = context.WithValue(ctx, instrumentationRuntimeContextKey{}, (*InstrumentedModel)(nil))
+		}
 		ctx, span := startRunSpan(ctx, modelName(model), !hasInstrumentationCapability(capabilities))
 		var runErr error
 		defer func() {

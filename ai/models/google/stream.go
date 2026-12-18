@@ -503,6 +503,9 @@ func emitPart(
 	providerName, providerDetails := googlePartMetadata(part.ThoughtSignature, modelProviderName)
 	switch {
 	case part.FunctionCall != nil:
+		if part.FunctionCall.Name == "" {
+			return yield(nil, &ai.UnexpectedModelBehaviorError{Message: "google: unsupported response part"})
+		}
 		partID := fmt.Sprintf("%stool:%d", partPrefix, index)
 		if !yield(ai.ToolCallStartEvent{
 			PartID: partID, ToolName: part.FunctionCall.Name, ToolCallID: part.FunctionCall.ID,
@@ -512,19 +515,17 @@ func emitPart(
 		}
 		args, _ := json.Marshal(part.FunctionCall.Args)
 		return yield(ai.ToolCallDeltaEvent{PartID: partID, ArgsDelta: string(args)}, nil)
-	case part.Thought:
+	case part.hasText && part.Thought:
 		return part.Text == "" && providerDetails == nil || yield(ai.ThinkingDeltaEvent{
 			PartID: fmt.Sprintf("%sthinking:%d", partPrefix, index), Delta: part.Text,
 			ProviderName: providerName, ProviderDetails: providerDetails,
 		}, nil)
-	case part.Text != "" || providerDetails != nil:
-		return yield(ai.TextDeltaEvent{
+	case part.hasText:
+		return part.Text == "" && providerDetails == nil || yield(ai.TextDeltaEvent{
 			PartID: fmt.Sprintf("%stext:%d", partPrefix, index), Delta: part.Text,
 			ProviderName: providerName, ProviderDetails: providerDetails,
 		}, nil)
-	case part.FileData != nil:
-		return yield(nil, fmt.Errorf("google: streamed file-data output is not supported"))
 	default:
-		return true
+		return yield(nil, &ai.UnexpectedModelBehaviorError{Message: "google: unsupported response part"})
 	}
 }

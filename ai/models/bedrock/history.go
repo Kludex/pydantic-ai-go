@@ -16,14 +16,9 @@ import (
 func toolResultBlock(
 	toolCallID string, content any, outcome ai.ToolReturnOutcome,
 ) (types.ContentBlock, error) {
-	var result types.ToolResultContentBlock
-	if text, ok := content.(string); ok {
-		result = &types.ToolResultContentBlockMemberText{Value: text}
-	} else {
-		if _, err := json.Marshal(content); err != nil {
-			return nil, fmt.Errorf("bedrock: marshal tool result: %w", err)
-		}
-		result = &types.ToolResultContentBlockMemberJson{Value: document.NewLazyDocument(content)}
+	result, err := toolResultContentBlock(content, "tool result")
+	if err != nil {
+		return nil, err
 	}
 	status := types.ToolResultStatusSuccess
 	if outcome == ai.ToolReturnOutcomeFailed || outcome == ai.ToolReturnOutcomeInterrupted || outcome == ai.ToolReturnOutcomeDenied {
@@ -34,15 +29,26 @@ func toolResultBlock(
 	}}, nil
 }
 
+func toolResultContentBlock(content any, label string) (types.ToolResultContentBlock, error) {
+	if text, ok := content.(string); ok {
+		return &types.ToolResultContentBlockMemberText{Value: text}, nil
+	}
+	encoded, err := json.Marshal(content)
+	if err != nil {
+		return nil, fmt.Errorf("bedrock: marshal %s: %w", label, err)
+	}
+	// Converse rejects non-object JSON toolResult values (arrays, numbers, booleans) for Mistral models.
+	value := content
+	if len(encoded) > 0 && encoded[0] != '{' && string(encoded) != "null" {
+		value = map[string]any{"return_value": content}
+	}
+	return &types.ToolResultContentBlockMemberJson{Value: document.NewLazyDocument(value)}, nil
+}
+
 func nativeToolResultBlock(part ai.NativeToolReturnPart) (types.ContentBlock, error) {
-	var content types.ToolResultContentBlock
-	if text, ok := part.Content.(string); ok {
-		content = &types.ToolResultContentBlockMemberText{Value: text}
-	} else {
-		if _, err := json.Marshal(part.Content); err != nil {
-			return nil, fmt.Errorf("bedrock: marshal native tool result: %w", err)
-		}
-		content = &types.ToolResultContentBlockMemberJson{Value: document.NewLazyDocument(part.Content)}
+	content, err := toolResultContentBlock(part.Content, "native tool result")
+	if err != nil {
+		return nil, err
 	}
 	status := types.ToolResultStatusSuccess
 	if part.Outcome == ai.ToolReturnOutcomeFailed {

@@ -4,13 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/Kludex/pydantic-ai-go/ai"
 	"github.com/Kludex/pydantic-ai-go/ai/models/fakes"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 type workspaceProvider struct {
@@ -260,5 +265,178 @@ func TestWorkspaceOptionValidation(t *testing.T) {
 			}()
 			option()
 		})
+	}
+}
+
+func TestWorkspaceOperationsAreTraced(t *testing.T) {
+	for _, includeContent := range []bool{true, false} {
+		t.Run(map[bool]string{true: "content", false: "redacted"}[includeContent], func(t *testing.T) {
+			exporter := tracetest.NewInMemoryExporter()
+			provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+			t.Cleanup(func() { _ = provider.Shutdown(t.Context()) })
+			root := t.TempDir()
+			local, err := ai.NewLocalWorkspace(root, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent := ai.NewAgent[struct{}, string](fakes.NewTestModel(), ai.WithCapabilities(
+				local,
+				ai.NewInstrumentation(
+					ai.WithInstrumentationTracerProvider(provider),
+					ai.WithInstrumentationContent(includeContent),
+				),
+			))
+			ai.AddTool(agent, "use_files", func(ctx context.Context, rc *ai.RunContext[struct{}], _ struct{}) (string, error) {
+				if err := rc.Workspace.MakeDir(ctx, "docs"); err != nil {
+					return "", err
+				}
+				if err := rc.Workspace.WriteText(ctx, "docs/notes.txt", "hello"); err != nil {
+					return "", err
+				}
+				if _, err := rc.Workspace.ReadText(ctx, "docs/notes.txt"); err != nil {
+					return "", err
+				}
+				if _, err := rc.Workspace.Stat(ctx, "docs/notes.txt"); err != nil {
+					return "", err
+				}
+				if err := rc.Workspace.Copy(ctx, "docs/notes.txt", "docs/copy.txt"); err != nil {
+					return "", err
+				}
+				if err := rc.Workspace.Move(ctx, "docs/copy.txt", "docs/moved.txt"); err != nil {
+					return "", err
+				}
+				if _, err := rc.Workspace.ListDir(ctx, "docs"); err != nil {
+					return "", err
+				}
+				if _, err := rc.Workspace.Realpath(ctx, "docs"); err != nil {
+					return "", err
+				}
+				if exists, err := rc.Workspace.Exists(ctx, "missing.txt"); err != nil || exists {
+					return "", errors.New("unexpected exists result")
+				}
+				if err := rc.Workspace.Remove(ctx, "docs"); err != nil {
+					return "", err
+				}
+				if _, err := rc.Workspace.Run(ctx, ai.WorkspaceCommand{Args: []string{"sh", "-c", "exit 3"}}); err != nil {
+					return "", err
+				}
+				if _, err := rc.Workspace.Run(ctx, ai.WorkspaceCommand{Shell: "exit 4"}); err != nil {
+					return "", err
+				}
+				return "ok", nil
+			})
+			result, err := agent.Run(t.Context(), "go", struct{}{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Calls outside a run record nothing.
+			if _, err := result.Workspace().Exists(t.Context(), "docs"); err != nil {
+				t.Fatal(err)
+			}
+
+			var names []string
+			for _, span := range exporter.GetSpans() {
+				if !strings.HasPrefix(span.Name, "workspace ") {
+					continue
+				}
+				names = append(names, span.Name)
+				attrs := instrumentationSpanAttributes(span.Attributes)
+				if attrs["pydantic_ai.workspace.provider"] != "local" || attrs["pydantic_ai.workspace.id"] != root {
+					t.Fatalf("%s workspace identity = %+v", span.Name, attrs)
+				}
+				if span.Name == "workspace run" {
+					if _, hasPath := attrs["file.path"]; hasPath {
+						t.Fatalf("run span leaked file.path: %+v", attrs)
+					}
+					continue
+				}
+				_, hasPath := attrs["file.path"]
+				if hasPath != includeContent {
+					t.Fatalf("%s includeContent=%v hasPath=%v attrs=%+v", span.Name, includeContent, hasPath, attrs)
+				}
+				if span.Name == "workspace read_bytes" || span.Name == "workspace write_bytes" {
+					if attrs["file.size"] != int64(5) {
+						t.Fatalf("%s file.size = %v, want 5", span.Name, attrs["file.size"])
+					}
+				}
+			}
+			want := []string{
+				"workspace make_dir", "workspace write_bytes", "workspace read_bytes", "workspace stat",
+				"workspace copy", "workspace move", "workspace list_dir", "workspace realpath",
+				"workspace exists", "workspace remove", "workspace run", "workspace run",
+			}
+			if !slices.Equal(names, want) {
+				t.Fatalf("workspace spans = %v, want %v", names, want)
+			}
+		})
+	}
+}
+
+func TestWorkspaceSpansErrorsNestedAndUninstrumentedSubagent(t *testing.T) {
+	exporter := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
+	t.Cleanup(func() { _ = provider.Shutdown(t.Context()) })
+	root := t.TempDir()
+	local, err := ai.NewLocalWorkspace(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subAgent := ai.NewAgent[struct{}, string](fakes.NewTestModel())
+	ai.AddTool(subAgent, "sub", func(ctx context.Context, rc *ai.RunContext[struct{}], _ struct{}) (string, error) {
+		_, err := rc.Workspace.Exists(ctx, "missing.txt")
+		return "sub", err
+	})
+	agent := ai.NewAgent[struct{}, string](fakes.NewTestModel(), ai.WithCapabilities(
+		local, ai.NewInstrumentation(ai.WithInstrumentationTracerProvider(provider), ai.WithInstrumentationContent(false)),
+	))
+	ai.AddTool(agent, "check", func(ctx context.Context, rc *ai.RunContext[struct{}], _ struct{}) (string, error) {
+		if _, err := subAgent.Run(ctx, "sub", struct{}{}, ai.WithRunWorkspace(rc.Workspace)); err != nil {
+			return "", err
+		}
+		if err := rc.Workspace.MakeDir(ctx, "folder"); err != nil {
+			return "", err
+		}
+		// Missing cwd triggers fs.ErrNotExist via internal Stat: only one run span, UNSET status, FileNotFoundError.
+		if _, err := rc.Workspace.Run(ctx, ai.WorkspaceCommand{Args: []string{"true"}, Dir: "missing"}); !errors.Is(err, fs.ErrNotExist) {
+			return "", errors.New("expected not exist")
+		}
+		// Reading a directory fails with non-NotExist error: ERROR status without message.
+		if _, err := rc.Workspace.ReadBytes(ctx, "folder"); err == nil {
+			return "", errors.New("expected error reading directory")
+		}
+		// ReadOnlyWorkspace wrapper does not duplicate spans.
+		ro := ai.ReadOnlyWorkspace(rc.Workspace)
+		if _, err := ro.Exists(ctx, "folder"); err != nil {
+			return "", err
+		}
+		return "done", nil
+	})
+	if _, err := agent.Run(t.Context(), "go", struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+
+	var ws []tracetest.SpanStub
+	for _, span := range exporter.GetSpans() {
+		if strings.HasPrefix(span.Name, "workspace ") {
+			ws = append(ws, span)
+		}
+	}
+	if len(ws) != 4 || ws[0].Name != "workspace make_dir" || ws[1].Name != "workspace run" ||
+		ws[2].Name != "workspace read_bytes" || ws[3].Name != "workspace exists" {
+		t.Fatalf("unexpected workspace spans: %+v", ws)
+	}
+	runAttrs := instrumentationSpanAttributes(ws[1].Attributes)
+	if ws[1].Status.Code != codes.Unset || runAttrs["error.type"] != "FileNotFoundError" {
+		t.Fatalf("missing cwd span = status:%v attrs:%+v", ws[1].Status, runAttrs)
+	}
+	readAttrs := instrumentationSpanAttributes(ws[2].Attributes)
+	if ws[2].Status.Code != codes.Error || ws[2].Status.Description != "" || readAttrs["error.type"] == "" {
+		t.Fatalf("failed read span = status:%v attrs:%+v", ws[2].Status, readAttrs)
+	}
+	for _, event := range ws[2].Events {
+		eventAttrs := instrumentationSpanAttributes(event.Attributes)
+		if _, leaked := eventAttrs["exception.message"]; leaked {
+			t.Fatalf("exception message leaked: %+v", eventAttrs)
+		}
 	}
 }

@@ -436,12 +436,57 @@ func reflectedArgsValidator[Deps, Args any](name string, validate ArgsValidator[
 		if err := json.Unmarshal(rawArgs, &args); err != nil {
 			return nil, Retryf("invalid arguments for tool %q: %v", name, err)
 		}
+		// Model-chosen tool arguments must never honor force_download.
+		resetFileURLForceDownload(reflect.ValueOf(&args).Elem())
 		if validate != nil {
 			if err := validate(ctx, rc, args); err != nil {
 				return nil, err
 			}
 		}
 		return args, nil
+	}
+}
+
+func resetFileURLForceDownload(value reflect.Value) {
+	switch value.Type() {
+	case reflect.TypeFor[ImageURL](), reflect.TypeFor[VideoURL](),
+		reflect.TypeFor[AudioURL](), reflect.TypeFor[DocumentURL]():
+		value.FieldByName("ForceDownload").SetString(string(FileDownloadNever))
+		return
+	}
+	switch value.Kind() {
+	case reflect.Pointer:
+		if !value.IsNil() {
+			resetFileURLForceDownload(value.Elem())
+		}
+	case reflect.Interface:
+		if !value.IsNil() {
+			elem := value.Elem()
+			copyVal := reflect.New(elem.Type()).Elem()
+			copyVal.Set(elem)
+			resetFileURLForceDownload(copyVal)
+			value.Set(copyVal)
+		}
+	case reflect.Struct:
+		for index := range value.NumField() {
+			field := value.Field(index)
+			if field.CanSet() {
+				resetFileURLForceDownload(field)
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for index := range value.Len() {
+			resetFileURLForceDownload(value.Index(index))
+		}
+	case reflect.Map:
+		iter := value.MapRange()
+		for iter.Next() {
+			entry := iter.Value()
+			copyVal := reflect.New(entry.Type()).Elem()
+			copyVal.Set(entry)
+			resetFileURLForceDownload(copyVal)
+			value.SetMapIndex(iter.Key(), copyVal)
+		}
 	}
 }
 

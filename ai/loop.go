@@ -88,6 +88,9 @@ func (a *Agent[Deps, Output]) runPrompt(ctx context.Context, prompt UserPromptPa
 	if cfg.model != nil {
 		model = cfg.model
 	}
+	if !hasInstrumentationCapability(capabilities) {
+		ctx = context.WithValue(ctx, instrumentationRuntimeContextKey{}, (*InstrumentedModel)(nil))
+	}
 	ctx, span := startRunSpan(ctx, modelName(model), !hasInstrumentationCapability(capabilities))
 	defer func() {
 		if result != nil {

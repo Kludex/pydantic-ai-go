@@ -327,3 +327,79 @@ func TestFetchChargesRequestBudget(t *testing.T) {
 		t.Fatalf("expected per-file error, got %v", err)
 	}
 }
+
+func TestBlockedDomainsMatchesEveryIPSpelling(t *testing.T) {
+	blocked := [][2]string{
+		{"127.0.0.1", "127.1"},
+		{"127.0.0.1", "2130706433"},
+		{"127.0.0.1", "0x7f.0.0.1"},
+		{"127.0.0.1", "0x7f.1"},
+		{"127.0.0.1", "0x7f.0x.0x00.1"},
+		{"127.0.0.1", "0177.00.0.1"},
+		{"127.0.0.1", "127.0.1"},
+		{"127.0.0.1", "[::ffff:127.0.0.1]"},
+		{"127.0.0.1", "[::ffff:7f00:1]"},
+		{"::ffff:127.0.0.1", "127.0.0.1"},
+		{"[::1]", "[0::1]"},
+		{"2130706433", "127.0.0.1"},
+		{"::1", "[0::1]"},
+		{"::1", "[0:0:0:0:0:0:0:1]"},
+		{"::1", "[::1%25lo0]"},
+		{"::1%lo0", "[::1]"},
+		{"127.0.0.1", "[::127.0.0.1]"},
+		{"127.0.0.1", "[2002:7f00:1::]"},
+		{"127.0.0.1", "[64:ff9b::7f00:1]"},
+		{"127.0.0.1", "[fe80::5efe:7f00:1]"},
+		{"127.0.0.1", "[::5efe:127.0.0.1]"},
+		{"127.0.0.1", strings.Repeat("0", 70) + "177.0.0.1"},
+		{"::1", "[::1%25" + strings.Repeat("0", 300) + "1]"},
+		{"127.0.0.1", "\uff11\uff12\uff17.\uff10.\uff10.\uff11"},
+	}
+	for _, pair := range blocked {
+		if _, err := validatedDestination("http://"+pair[1]+"/", Options{BlockedDomains: []string{pair[0]}}); err == nil ||
+			!strings.Contains(err.Error(), "is blocked") {
+			t.Fatalf("blocked=%q host=%q: expected blocked error, got %v", pair[0], pair[1], err)
+		}
+	}
+
+	if _, err := validatedDestination("http://127.0.0.1/", Options{
+		AllowedDomains: []string{"127.0.0.1"}, BlockedDomains: []string{"127.1"},
+	}); err == nil || !strings.Contains(err.Error(), "is blocked") {
+		t.Fatalf("expected blocked spelling to override allowed, got %v", err)
+	}
+
+	for _, pair := range [][2]string{
+		{"127.0.0.1", "127.1"},
+		{"127.0.0.1", "[::ffff:127.0.0.1]"},
+		{"::1", "[0::1]"},
+		{"::1", "[::1%25lo0]"},
+		{"::1%lo0", "[::1]"},
+		{"127.0.0.1", "[64:ff9b::7f00:1]"},
+	} {
+		if _, err := validatedDestination("http://"+pair[1]+"/", Options{AllowedDomains: []string{pair[0]}}); err == nil ||
+			!strings.Contains(err.Error(), "is not allowed") {
+			t.Fatalf("allowed=%q host=%q: expected not allowed error, got %v", pair[0], pair[1], err)
+		}
+	}
+
+	for _, pair := range [][2]string{
+		{"127.0.0.1", "127.0.0.2"},
+		{"127.0.0.1", "1.0.0.1"},
+		{"127.0.0.1", "[2606:4700:4700::1111]"},
+		{"::1", "[::2]"},
+		{"0x7f.example", "0x7f.example2"},
+		{"127.example.com", "127.1"},
+		{"1.2.3.4.5", "1.2.3.4.6"},
+		{"999.0.0.1", "127.0.0.1"},
+		{"127.16777216", "127.0.0.1"},
+		{"127.0.65536", "127.0.0.1"},
+		{"4294967296", "127.0.0.1"},
+		{"127..0.1", "127.0.0.1"},
+		{"example.com:443", "127.0.0.1"},
+		{"2001:db8::gggg", "127.0.0.1"},
+	} {
+		if _, err := validatedDestination("http://"+pair[1]+"/", Options{BlockedDomains: []string{pair[0]}}); err != nil {
+			t.Fatalf("blocked=%q host=%q: unexpected error %v", pair[0], pair[1], err)
+		}
+	}
+}

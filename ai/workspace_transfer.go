@@ -34,11 +34,13 @@ type WorkspaceCopy interface {
 // It uses the backend's WorkspaceMove, which LocalWorkspaceBackend implements with an atomic
 // rename. Otherwise it copies as Copy does and removes src, which is not atomic. It never
 // runs a command.
-func (w *Workspace) Move(ctx context.Context, src, dst string) error {
+func (w *Workspace) Move(ctx context.Context, src, dst string) (err error) {
 	source, destination, err := w.transferPaths(ctx, src, dst)
 	if err != nil {
 		return err
 	}
+	ctx, _, finish := w.startSpan(ctx, "move", source)
+	defer func() { finish(err) }()
 	if inner, ok := w.backend.(*Workspace); ok {
 		return inner.Move(ctx, source, destination)
 	}
@@ -72,11 +74,13 @@ func (w *Workspace) Move(ctx context.Context, src, dst string) error {
 // make a symlink, so that fallback copies what a file symlink leads to and refuses a tree
 // holding a directory symlink before writing anything. If a tree copy fails partway, it
 // removes dst. It never runs a command.
-func (w *Workspace) Copy(ctx context.Context, src, dst string) error {
+func (w *Workspace) Copy(ctx context.Context, src, dst string) (err error) {
 	source, destination, err := w.transferPaths(ctx, src, dst)
 	if err != nil {
 		return err
 	}
+	ctx, _, finish := w.startSpan(ctx, "copy", source)
+	defer func() { finish(err) }()
 	if inner, ok := w.backend.(*Workspace); ok {
 		return inner.Copy(ctx, source, destination)
 	}

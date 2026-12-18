@@ -10,7 +10,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -172,9 +174,12 @@ func validatedDestination(rawURL string, options Options) (*url.URL, error) {
 		return nil, err
 	}
 	hostname := normalizeDomain(parsed.Hostname())
-	for _, blocked := range options.BlockedDomains {
-		if hostname == normalizeDomain(blocked) {
-			return nil, fmt.Errorf("download: domain %q is blocked", hostname)
+	if len(options.BlockedDomains) > 0 {
+		hostKeys := blockedHostKeys(parsed.Hostname())
+		for _, blocked := range options.BlockedDomains {
+			if _, match := hostKeys[blockedDomainKey(blocked)]; match {
+				return nil, fmt.Errorf("download: domain %q is blocked", hostname)
+			}
 		}
 	}
 	if options.AllowedDomains != nil {
@@ -217,6 +222,114 @@ func normalizeDomain(domain string) string {
 		return address + "%" + zone
 	}
 	return address
+}
+
+func blockedDomainKey(domain string) string {
+	trimmed := strings.TrimSpace(domain)
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		trimmed = trimmed[1 : len(trimmed)-1]
+	}
+	address, _, _ := strings.Cut(trimmed, "%")
+	address = strings.TrimSuffix(strings.ToLower(address), ".")
+	if canonical, ok := canonicalIPLiteral(address); ok {
+		return canonical
+	}
+	normalized := normalizeDomain(trimmed)
+	bare, _, _ := strings.Cut(normalized, "%")
+	if canonical, ok := canonicalIPLiteral(bare); ok {
+		return canonical
+	}
+	return normalized
+}
+
+func blockedHostKeys(host string) map[string]struct{} {
+	key := blockedDomainKey(host)
+	keys := map[string]struct{}{key: {}}
+	if address, err := netip.ParseAddr(key); err == nil && address.Is6() {
+		for _, embedded := range embeddedIPv4Addresses(address, false) {
+			keys[embedded.String()] = struct{}{}
+		}
+	}
+	return keys
+}
+
+func canonicalIPLiteral(address string) (string, bool) {
+	if strings.ContainsRune(address, ':') {
+		parsed, err := netip.ParseAddr(address)
+		if err != nil {
+			return "", false
+		}
+		return parsed.Unmap().String(), true
+	}
+	parsed, ok := parseInetAton(address)
+	if !ok {
+		return "", false
+	}
+	return parsed.String(), true
+}
+
+func parseInetAton(address string) (netip.Addr, bool) {
+	parts := strings.Split(address, ".")
+	if len(parts) < 1 || len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	values := make([]uint64, len(parts))
+	for index, part := range parts {
+		if part == "" {
+			return netip.Addr{}, false
+		}
+		value, ok := parseInetAtonPart(part)
+		if !ok {
+			return netip.Addr{}, false
+		}
+		values[index] = value
+	}
+	var combined uint32
+	switch len(values) {
+	case 1:
+		combined = uint32(values[0])
+	case 2:
+		if values[0] > 0xff || values[1] > 0xffffff {
+			return netip.Addr{}, false
+		}
+		combined = uint32(values[0]<<24 | values[1])
+	case 3:
+		if values[0] > 0xff || values[1] > 0xff || values[2] > 0xffff {
+			return netip.Addr{}, false
+		}
+		combined = uint32(values[0]<<24 | values[1]<<16 | values[2])
+	case 4:
+		if values[0] > 0xff || values[1] > 0xff || values[2] > 0xff || values[3] > 0xff {
+			return netip.Addr{}, false
+		}
+		combined = uint32(values[0]<<24 | values[1]<<16 | values[2]<<8 | values[3])
+	}
+	return netip.AddrFrom4([4]byte{byte(combined >> 24), byte(combined >> 16), byte(combined >> 8), byte(combined)}), true
+}
+
+func parseInetAtonPart(part string) (uint64, bool) {
+	if strings.HasPrefix(part, "0x") || strings.HasPrefix(part, "0X") {
+		digits := part[2:]
+		if digits == "" {
+			return 0, true
+		}
+		digits = strings.TrimLeft(digits, "0")
+		if digits == "" {
+			return 0, true
+		}
+		value, err := strconv.ParseUint(digits, 16, 32)
+		return value, err == nil
+	}
+	if strings.HasPrefix(part, "0") && len(part) > 1 {
+		digits := strings.TrimLeft(part, "0")
+		if digits == "" {
+			return 0, true
+		}
+		value, err := strconv.ParseUint(digits, 8, 32)
+		return value, err == nil
+	}
+	value, err := strconv.ParseUint(part, 10, 32)
+	return value, err == nil
 }
 
 func mayForwardSensitiveHeaders(previous *url.URL, next *url.URL) bool {

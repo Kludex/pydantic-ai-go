@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // WorkspaceRef identifies an environment, not its contents or credentials.
@@ -202,7 +204,7 @@ func (w *Workspace) Resolve(ctx context.Context, name string) (string, error) {
 }
 
 // Run executes Args directly or Shell through the backend's shell.
-func (w *Workspace) Run(ctx context.Context, command WorkspaceCommand) (CommandResult, error) {
+func (w *Workspace) Run(ctx context.Context, command WorkspaceCommand) (result CommandResult, err error) {
 	if w.ReadOnly() {
 		return CommandResult{}, ErrWorkspaceReadOnly
 	}
@@ -216,23 +218,31 @@ func (w *Workspace) Run(ctx context.Context, command WorkspaceCommand) (CommandR
 	if !ok {
 		return CommandResult{}, ErrWorkspaceUnsupported
 	}
+	ctx, span, finish := w.startSpan(ctx, "run", "")
+	defer func() { finish(err) }()
 	if _, wrapped := w.backend.(*Workspace); command.Dir == "" || wrapped {
-		return backend.Run(ctx, command)
-	}
-	entry, err := w.Stat(ctx, command.Dir)
-	if err != nil {
-		return CommandResult{}, err
-	}
-	if !entry.IsDir {
-		return CommandResult{}, &fs.PathError{Op: "chdir", Path: entry.Path, Err: syscall.ENOTDIR}
-	}
-	if command.Shell != "" {
-		command.Shell = "cd -- '" + strings.ReplaceAll(entry.Path, "'", `'\''`) + "' || exit\n" + command.Shell
+		result, err = backend.Run(ctx, command)
 	} else {
-		command.Args = append([]string{"/bin/sh", "-c", `cd -- "$1" || exit; shift; exec "$@"`, "sh", entry.Path}, command.Args...)
+		var entry FileEntry
+		entry, err = w.Stat(ctx, command.Dir)
+		if err != nil {
+			return CommandResult{}, err
+		}
+		if !entry.IsDir {
+			return CommandResult{}, &fs.PathError{Op: "chdir", Path: entry.Path, Err: syscall.ENOTDIR}
+		}
+		if command.Shell != "" {
+			command.Shell = "cd -- '" + strings.ReplaceAll(entry.Path, "'", `'\''`) + "' || exit\n" + command.Shell
+		} else {
+			command.Args = append([]string{"/bin/sh", "-c", `cd -- "$1" || exit; shift; exec "$@"`, "sh", entry.Path}, command.Args...)
+		}
+		command.Dir = ""
+		result, err = backend.Run(ctx, command)
 	}
-	command.Dir = ""
-	return backend.Run(ctx, command)
+	if err == nil && span != nil {
+		span.SetAttributes(attribute.Int("process.exit.code", result.ExitCode))
+	}
+	return result, err
 }
 
 func validateWorkspaceCommand(command WorkspaceCommand) error {
@@ -274,19 +284,30 @@ func (w *Workspace) filesystem(ctx context.Context, name string, mutation bool) 
 }
 
 // ReadBytes reads a complete file.
-func (w *Workspace) ReadBytes(ctx context.Context, name string) ([]byte, error) {
+func (w *Workspace) ReadBytes(ctx context.Context, name string) (data []byte, err error) {
 	fs, resolved, err := w.filesystem(ctx, name, false)
 	if err != nil {
 		return nil, err
 	}
-	return fs.ReadBytes(ctx, resolved)
+	ctx, span, finish := w.startSpan(ctx, "read_bytes", resolved)
+	defer func() { finish(err) }()
+	data, err = fs.ReadBytes(ctx, resolved)
+	if err == nil && span != nil {
+		span.SetAttributes(attribute.Int("file.size", len(data)))
+	}
+	return data, err
 }
 
 // WriteBytes replaces a file, creating missing parents.
-func (w *Workspace) WriteBytes(ctx context.Context, name string, data []byte) error {
+func (w *Workspace) WriteBytes(ctx context.Context, name string, data []byte) (err error) {
 	fs, resolved, err := w.filesystem(ctx, name, true)
 	if err != nil {
 		return err
+	}
+	ctx, span, finish := w.startSpan(ctx, "write_bytes", resolved)
+	defer func() { finish(err) }()
+	if span != nil {
+		span.SetAttributes(attribute.Int("file.size", len(data)))
 	}
 	return fs.WriteBytes(ctx, resolved, data)
 }
@@ -303,6 +324,21 @@ func (w *Workspace) ReadText(ctx context.Context, name string) (string, error) {
 	return string(data), nil
 }
 
+// ReadFile reads a complete file as BinaryContent with a media type inferred from
+// its extension, falling back to application/octet-stream when unknown. It reads
+// the whole file with no size limit; check Stat first to refuse large files.
+func (w *Workspace) ReadFile(ctx context.Context, name string) (BinaryContent, error) {
+	data, err := w.ReadBytes(ctx, name)
+	if err != nil {
+		return BinaryContent{}, err
+	}
+	mediaType := inferMediaType(path.Base(name))
+	if mediaType == "" {
+		mediaType = "application/octet-stream"
+	}
+	return BinaryContent{Data: data, MediaType: mediaType}, nil
+}
+
 // WriteText writes UTF-8 text.
 func (w *Workspace) WriteText(ctx context.Context, name, text string) error {
 	if !utf8.ValidString(text) {
@@ -312,53 +348,63 @@ func (w *Workspace) WriteText(ctx context.Context, name, text string) error {
 }
 
 // Stat returns metadata following symlinks.
-func (w *Workspace) Stat(ctx context.Context, name string) (FileEntry, error) {
+func (w *Workspace) Stat(ctx context.Context, name string) (entry FileEntry, err error) {
 	fs, resolved, err := w.filesystem(ctx, name, false)
 	if err != nil {
 		return FileEntry{}, err
 	}
+	ctx, _, finish := w.startSpan(ctx, "stat", resolved)
+	defer func() { finish(err) }()
 	return fs.Stat(ctx, resolved)
 }
 
 // ListDir lists one directory, sorted by path.
-func (w *Workspace) ListDir(ctx context.Context, name string) ([]FileEntry, error) {
+func (w *Workspace) ListDir(ctx context.Context, name string) (entries []FileEntry, err error) {
 	fs, resolved, err := w.filesystem(ctx, name, false)
 	if err != nil {
 		return nil, err
 	}
+	ctx, _, finish := w.startSpan(ctx, "list_dir", resolved)
+	defer func() { finish(err) }()
 	return fs.ListDir(ctx, resolved)
 }
 
 // MakeDir creates a directory and missing parents.
-func (w *Workspace) MakeDir(ctx context.Context, name string) error {
+func (w *Workspace) MakeDir(ctx context.Context, name string) (err error) {
 	fs, resolved, err := w.filesystem(ctx, name, true)
 	if err != nil {
 		return err
 	}
+	ctx, _, finish := w.startSpan(ctx, "make_dir", resolved)
+	defer func() { finish(err) }()
 	return fs.MakeDir(ctx, resolved)
 }
 
 // Remove deletes a file, symlink, or directory tree.
-func (w *Workspace) Remove(ctx context.Context, name string) error {
+func (w *Workspace) Remove(ctx context.Context, name string) (err error) {
 	fs, resolved, err := w.filesystem(ctx, name, true)
 	if err != nil {
 		return err
 	}
+	ctx, _, finish := w.startSpan(ctx, "remove", resolved)
+	defer func() { finish(err) }()
 	return fs.Remove(ctx, resolved)
 }
 
 // Exists checks a path, following symlinks.
-func (w *Workspace) Exists(ctx context.Context, name string) (bool, error) {
+func (w *Workspace) Exists(ctx context.Context, name string) (exists bool, err error) {
 	fs, resolved, err := w.filesystem(ctx, name, false)
 	if err != nil {
 		return false, err
 	}
+	ctx, _, finish := w.startSpan(ctx, "exists", resolved)
+	defer func() { finish(err) }()
 	return fs.Exists(ctx, resolved)
 }
 
 // Realpath resolves symlinks when supported. Without WorkspaceRealpath it only
 // normalizes text, so you cannot use that fallback as a security boundary.
-func (w *Workspace) Realpath(ctx context.Context, name string) (string, error) {
+func (w *Workspace) Realpath(ctx context.Context, name string) (resolved string, err error) {
 	base, err := w.WorkingDir(ctx)
 	if err != nil {
 		return "", err
@@ -369,6 +415,8 @@ func (w *Workspace) Realpath(ctx context.Context, name string) (string, error) {
 	if !path.IsAbs(name) {
 		name = base + "/" + name
 	}
+	ctx, _, finish := w.startSpan(ctx, "realpath", name)
+	defer func() { finish(err) }()
 	if backend, ok := w.backend.(WorkspaceRealpath); ok {
 		return backend.Realpath(ctx, name)
 	}

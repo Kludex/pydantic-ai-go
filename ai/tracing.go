@@ -19,6 +19,7 @@ type compactionSpanContextKey struct{}
 type toolSpanContextKey struct{}
 type outputFunctionSpanContextKey struct{}
 type instrumentationRuntimeContextKey struct{}
+type workspaceSpanActiveContextKey struct{}
 
 func runSpanActive(ctx context.Context) bool {
 	active, _ := ctx.Value(runSpanContextKey{}).(bool)

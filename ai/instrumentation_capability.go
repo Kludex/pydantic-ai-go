@@ -430,7 +430,7 @@ func recordApprovalDecision(span trace.Span, call ToolCallPart, approved bool) {
 // recordDeniedToolCall records a denial on the run's current span. A denied call never executes, so it has no tool
 // span; nothing is recorded unless the Instrumentation capability traces this run, so an enclosing span is untouched.
 func recordDeniedToolCall(ctx context.Context, runID string, call ToolCallPart) {
-	if _, instrumented := ctx.Value(instrumentationRuntimeContextKey{}).(*InstrumentedModel); !instrumented ||
+	if configured, _ := ctx.Value(instrumentationRuntimeContextKey{}).(*InstrumentedModel); configured == nil ||
 		baggage.FromContext(ctx).Member("gen_ai.agent.call.id").Value() != runID {
 		return
 	}

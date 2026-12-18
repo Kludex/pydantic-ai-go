@@ -299,6 +299,7 @@ type part struct {
 	VideoMetadata       map[string]any       `json:"videoMetadata,omitempty"`
 	MediaResolution     any                  `json:"mediaResolution,omitempty"`
 	MediaProcessing     any                  `json:"mediaProcessing,omitempty"`
+	hasText             bool
 	signatureOnly       bool
 }
 
@@ -309,6 +310,8 @@ func (p *part) UnmarshalJSON(data []byte) error {
 	}
 	var keys map[string]json.RawMessage
 	_ = json.Unmarshal(data, &keys) // cannot fail once the struct decode succeeded
+	rawText, hasText := keys["text"]
+	p.hasText = hasText && string(rawText) != "null"
 	p.signatureOnly = p.ThoughtSignature != "" && len(keys) == 1
 	return nil
 }
@@ -1757,6 +1760,9 @@ func parseResponse(data []byte, providerName, modelName string, fileSearchEnable
 			}
 			resp.Parts = append(resp.Parts, file)
 		case p.FunctionCall != nil:
+			if p.FunctionCall.Name == "" {
+				return nil, &ai.UnexpectedModelBehaviorError{Message: "google: unsupported response part"}
+			}
 			// args came from parsed JSON, so re-marshalling cannot fail
 			args, _ := json.Marshal(p.FunctionCall.Args)
 			resp.Parts = append(resp.Parts, ai.ToolCallPart{
@@ -1765,14 +1771,18 @@ func parseResponse(data []byte, providerName, modelName string, fileSearchEnable
 			})
 		case p.signatureOnly:
 			// Vertex AI reports agentic media-processing steps as signature-only parts that it rejects on replay.
-		case p.Thought:
+		case p.hasText && p.Thought:
 			resp.Parts = append(resp.Parts, ai.ThinkingPart{
 				Content: p.Text, ProviderName: partProviderName, ProviderDetails: providerDetails,
 			})
-		case p.Text != "" || providerDetails != nil:
-			resp.Parts = append(resp.Parts, ai.TextPart{
-				Content: p.Text, ProviderName: partProviderName, ProviderDetails: providerDetails,
-			})
+		case p.hasText:
+			if p.Text != "" || providerDetails != nil {
+				resp.Parts = append(resp.Parts, ai.TextPart{
+					Content: p.Text, ProviderName: partProviderName, ProviderDetails: providerDetails,
+				})
+			}
+		default:
+			return nil, &ai.UnexpectedModelBehaviorError{Message: "google: unsupported response part"}
 		}
 	}
 	if lastWebSearchReturn >= 0 {

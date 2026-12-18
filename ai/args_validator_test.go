@@ -227,3 +227,76 @@ func TestPreparedSimpleAndRawToolArgsValidators(t *testing.T) {
 		t.Fatalf("unexpected prepare/validation/execution order: %v", calls)
 	}
 }
+
+type fileArgAlbum struct {
+	Images []ai.ImageURL             `json:"images"`
+	Docs   map[string]ai.DocumentURL `json:"docs,omitempty"`
+}
+
+type fileToolArgs struct {
+	Image   ai.ImageURL    `json:"image"`
+	Video   *ai.VideoURL   `json:"video,omitempty"`
+	Audio   [1]ai.AudioURL `json:"audio,omitempty"`
+	Album   fileArgAlbum   `json:"album"`
+	Dynamic any            `json:"dynamic,omitempty"`
+}
+
+func TestToolArgsResetFileURLForceDownload(t *testing.T) {
+	for name, mode := range map[string]any{
+		"true":        true,
+		"allow-local": "allow-local",
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]any{
+				"image": map[string]any{"url": "https://example.com/a.png", "force_download": mode},
+				"video": map[string]any{"url": "https://example.com/v.mp4", "force_download": mode},
+				"audio": []any{map[string]any{"url": "https://example.com/s.mp3", "force_download": mode}},
+				"album": map[string]any{
+					"images": []any{map[string]any{"url": "https://example.com/b.png", "force_download": mode}},
+					"docs":   map[string]any{"one": map[string]any{"url": "https://example.com/d.pdf", "force_download": mode}},
+				},
+				"dynamic": map[string]any{"label": "nested"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn := 0
+			model := fakes.NewFunctionModel(func(
+				context.Context, []ai.ModelMessage, ai.ModelRequestParams,
+			) (*ai.ModelResponse, error) {
+				turn++
+				if turn == 1 {
+					return &ai.ModelResponse{Parts: []ai.ResponsePart{
+						ai.ToolCallPart{ToolName: "inspect", ToolCallID: "c1", Args: raw},
+					}}, nil
+				}
+				return &ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "done"}}}, nil
+			})
+			agent := ai.NewAgent[struct{}, string](model)
+			var got fileToolArgs
+			ai.AddSimpleToolWithArgsValidator(
+				agent, "inspect",
+				func(_ context.Context, args fileToolArgs) (string, error) {
+					got = args
+					return "ok", nil
+				},
+				func(_ context.Context, _ *ai.RunContext[struct{}], args fileToolArgs) error {
+					if args.Image.ForceDownload != ai.FileDownloadNever {
+						return errors.New("validator saw non-empty force_download")
+					}
+					return nil
+				},
+			)
+			if _, err := agent.Run(t.Context(), "go", struct{}{}); err != nil {
+				t.Fatal(err)
+			}
+			if got.Image.ForceDownload != ai.FileDownloadNever ||
+				got.Video == nil || got.Video.ForceDownload != ai.FileDownloadNever ||
+				got.Audio[0].ForceDownload != ai.FileDownloadNever ||
+				len(got.Album.Images) != 1 || got.Album.Images[0].ForceDownload != ai.FileDownloadNever ||
+				got.Album.Docs["one"].ForceDownload != ai.FileDownloadNever {
+				t.Fatalf("force_download was not reset: %#v", got)
+			}
+		})
+	}
+}

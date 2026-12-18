@@ -334,3 +334,34 @@ func TestWorkspaceFailureAndConcurrency(t *testing.T) {
 		t.Fatal("missing home accepted")
 	}
 }
+
+func TestWorkspaceReadFile(t *testing.T) {
+	ctx := t.Context()
+	_, w, root := localWorkspace(t)
+	files := map[string]struct {
+		data      []byte
+		mediaType string
+	}{
+		"out/chart.png": {data: []byte("png"), mediaType: "image/png"},
+		"report.xlsx":   {data: []byte("xlsx"), mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+		"blob":          {data: []byte("raw"), mediaType: "application/octet-stream"},
+	}
+	for name, spec := range files {
+		if err := w.WriteBytes(ctx, name, spec.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, spec := range files {
+		got, err := w.ReadFile(ctx, name)
+		if err != nil || string(got.Data) != string(spec.data) || got.MediaType != spec.mediaType {
+			t.Fatalf("ReadFile(%q) = %+v, %v; want data=%q mediaType=%q", name, got, err, spec.data, spec.mediaType)
+		}
+	}
+	if got, err := w.ReadFile(ctx, filepath.Join(root, "report.xlsx")); err != nil ||
+		got.MediaType != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" {
+		t.Fatalf("ReadFile(abs) = %+v, %v", got, err)
+	}
+	if _, err := w.ReadFile(ctx, "missing.png"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ReadFile(missing) err = %v", err)
+	}
+}

@@ -65,6 +65,9 @@ func (a *Agent[Deps, Output]) iterPrompt(
 		model = cfg.model
 	}
 	capabilities := append(slices.Clone(a.capabilities), cfg.capabilities...)
+	if !hasInstrumentationCapability(capabilities) {
+		ctx = context.WithValue(ctx, instrumentationRuntimeContextKey{}, (*InstrumentedModel)(nil))
+	}
 	ctx, span := startRunSpan(ctx, modelName(model), !hasInstrumentationCapability(capabilities))
 	r, err := a.newRun(ctx, prompt, deps, cfg)
 	if err != nil {

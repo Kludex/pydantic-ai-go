@@ -109,7 +109,7 @@ func CompactModelMessages(
 		ctx, cancel = context.WithTimeout(ctx, request.Params.Settings.RequestTimeout)
 		defer cancel()
 	}
-	if configured, ok := ctx.Value(instrumentationRuntimeContextKey{}).(*InstrumentedModel); ok &&
+	if configured, _ := ctx.Value(instrumentationRuntimeContextKey{}).(*InstrumentedModel); configured != nil &&
 		!compactionSpanActive(ctx) {
 		runtime := *configured
 		runtime.ModelWrapper = WrapModel(model)

@@ -2,8 +2,21 @@ package ai
 
 import "slices"
 
+func stripReservedMetadata(metadata map[string]any) (map[string]any, bool) {
+	if _, ok := metadata["__pydantic_ai__"]; !ok {
+		return cloneSchemaMap(metadata), false
+	}
+	cloned := cloneSchemaMap(metadata)
+	delete(cloned, "__pydantic_ai__")
+	if len(cloned) == 0 {
+		return nil, true
+	}
+	return cloned, true
+}
+
 func (state *messageSanitizer) request(message ModelRequest) (ModelRequest, bool, error) {
 	parts := make([]RequestPart, 0, len(message.Parts))
+	strippedReserved := false
 	for _, requestPart := range message.Parts {
 		switch part := requestPart.(type) {
 		case SpeechPart:
@@ -23,7 +36,9 @@ func (state *messageSanitizer) request(message ModelRequest) (ModelRequest, bool
 			part.Contents = contents
 			parts = append(parts, part)
 		case ToolReturnPart:
-			part.Metadata = cloneSchemaMap(part.Metadata)
+			var removed bool
+			part.Metadata, removed = stripReservedMetadata(part.Metadata)
+			strippedReserved = strippedReserved || removed
 			content, keep, err := state.toolReturnContent(part.Content)
 			if err != nil {
 				return ModelRequest{}, false, err
@@ -48,12 +63,20 @@ func (state *messageSanitizer) request(message ModelRequest) (ModelRequest, bool
 		return ModelRequest{}, false, nil
 	}
 	message.Parts = parts
-	message.Metadata = cloneSchemaMap(message.Metadata)
+	var removed bool
+	message.Metadata, removed = stripReservedMetadata(message.Metadata)
+	if strippedReserved || removed {
+		state.strippedReservedMetadata++
+	}
 	return message, true, nil
 }
 
 func (state *messageSanitizer) response(message ModelResponse) (ModelResponse, bool, error) {
 	cloned := cloneModelResponse(&message)
+	if metadata, removed := stripReservedMetadata(cloned.Metadata); removed {
+		cloned.Metadata = metadata
+		state.strippedReservedMetadata++
+	}
 	if cloned.WorkspaceRef != nil && !state.allowWorkspaceRefs {
 		cloned.WorkspaceRef = nil
 		state.strippedWorkspaceRefs++

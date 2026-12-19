@@ -224,6 +224,16 @@ func (model *Model) streamEvents(ctx context.Context, stream EventStream) iter.S
 				stopReason = value.Value.StopReason
 				finish = finishReason(stopReason)
 				providerDetails["stop_reason"] = string(stopReason)
+				if value.Value.AdditionalModelResponseFields != nil {
+					fields, err := exposedAdditionalModelResponseFields(value.Value.AdditionalModelResponseFields)
+					if err != nil {
+						yield(nil, err)
+						return
+					}
+					if fields != nil {
+						providerDetails["additional_model_response_fields"] = fields
+					}
+				}
 			case *types.ConverseStreamOutputMemberMetadata:
 				if value == nil {
 					yield(nil, fmt.Errorf("bedrock: stream contains nil metadata"))

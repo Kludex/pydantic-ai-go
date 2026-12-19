@@ -312,6 +312,25 @@ func TestPrepareInputDataParts(t *testing.T) {
 		history[0].(ai.ModelRequest).Parts[0].(ai.ToolAvailabilityDeltaPart).ToolsAdded[0] != "next" {
 		t.Fatalf("unexpected data-only message: prompt=%#v history=%#v err=%v", prompt, history, err)
 	}
+
+	// Tool availability delta after user text flushes the prompt first so the delta stays behind it.
+	prompt, history, _, err = vercel.PrepareInput(vercel.RequestData{
+		Trigger: "submit-message", ID: "chat", Messages: []vercel.UIMessage{
+			{ID: "first", Role: "user", Parts: []vercel.UIMessagePart{
+				{Type: "text", Text: "Before."},
+				{Type: string(vercel.ChunkDataToolAvailability), Data: map[string]any{"added": []any{"after_text"}}},
+			}},
+			{ID: "last", Role: "user", Parts: []vercel.UIMessagePart{{Type: "text", Text: "Now."}}},
+		},
+	}, ai.MessageSanitizationOptions{})
+	if err != nil || prompt.Content != "Now." || len(history) != 1 {
+		t.Fatalf("unexpected flushed delta result: prompt=%#v history=%#v err=%v", prompt, history, err)
+	}
+	parts := history[0].(ai.ModelRequest).Parts
+	if len(parts) != 2 || parts[0].(ai.UserPromptPart).Contents[0].(ai.TextContent).Text != "Before." ||
+		parts[1].(ai.ToolAvailabilityDeltaPart).ToolsAdded[0] != "after_text" {
+		t.Fatalf("delta did not stay behind preceding prompt text: %#v", parts)
+	}
 }
 
 func TestPrepareInputAssistantToolAvailability(t *testing.T) {

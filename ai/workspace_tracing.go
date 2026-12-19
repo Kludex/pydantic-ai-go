@@ -12,7 +12,7 @@ import (
 )
 
 func (w *Workspace) startSpan(
-	ctx context.Context, operation, filePath string,
+	ctx context.Context, operation, filePath string, contentAttrs ...attribute.KeyValue,
 ) (context.Context, trace.Span, func(error)) {
 	runtime, _ := ctx.Value(instrumentationRuntimeContextKey{}).(*InstrumentedModel)
 	if runtime == nil || !w.Attached() {
@@ -22,8 +22,11 @@ func (w *Workspace) startSpan(
 		return ctx, nil, func(error) {}
 	}
 	var attributes []attribute.KeyValue
-	if runtime.includeContent && filePath != "" {
-		attributes = append(attributes, attribute.String("file.path", filePath))
+	if runtime.includeContent {
+		if filePath != "" {
+			attributes = append(attributes, attribute.String("file.path", filePath))
+		}
+		attributes = append(attributes, contentAttrs...)
 	}
 	spanCtx, span := runtime.tracer.Start(ctx, "workspace "+operation, trace.WithAttributes(attributes...))
 	spanCtx = context.WithValue(spanCtx, workspaceSpanActiveContextKey{}, true)

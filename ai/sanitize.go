@@ -64,6 +64,8 @@ type MessageSanitizationReport struct {
 	DroppedProviderFileURLs int
 	// StrippedToolCalls lists unresolved trailing local calls removed from history.
 	StrippedToolCalls []MessageSanitizationToolCall
+	// StrippedReservedMetadata counts requests and responses whose framework-reserved __pydantic_ai__ metadata was removed.
+	StrippedReservedMetadata int
 }
 
 // Changed reports whether sanitization changed the supplied history.
@@ -71,7 +73,7 @@ func (report MessageSanitizationReport) Changed() bool {
 	return report.StrippedSystemPrompts > 0 || report.StrippedWorkspaceRefs > 0 || report.StrippedCompactionParts > 0 ||
 		len(report.DroppedFileURLSchemes) > 0 || len(report.ResetFileDownloadModes) > 0 ||
 		len(report.DroppedUploadedFileProviders) > 0 || report.DroppedProviderFileURLs > 0 ||
-		len(report.StrippedToolCalls) > 0
+		len(report.StrippedToolCalls) > 0 || report.StrippedReservedMetadata > 0
 }
 
 // SanitizeMessages removes values that are unsafe to honor from untrusted message history.
@@ -111,22 +113,23 @@ func SanitizeMessages(
 }
 
 type messageSanitizer struct {
-	allowSystemPrompts      bool
-	stripCompactionParts    bool
-	allowUploadedFiles      bool
-	allowWorkspaceRefs      bool
-	stripProviderPartState  bool
-	strippedWorkspaceRefs   int
-	allowedSchemes          map[string]struct{}
-	allowedModes            map[FileDownloadMode]struct{}
-	resolvedToolCallIDs     map[string]struct{}
-	strippedSystems         int
-	strippedCompactions     int
-	droppedSchemes          map[string]struct{}
-	resetModes              map[FileDownloadMode]struct{}
-	droppedProviders        map[string]struct{}
-	droppedProviderFileURLs int
-	strippedToolCalls       []MessageSanitizationToolCall
+	allowSystemPrompts       bool
+	stripCompactionParts     bool
+	allowUploadedFiles       bool
+	allowWorkspaceRefs       bool
+	stripProviderPartState   bool
+	strippedWorkspaceRefs    int
+	allowedSchemes           map[string]struct{}
+	allowedModes             map[FileDownloadMode]struct{}
+	resolvedToolCallIDs      map[string]struct{}
+	strippedSystems          int
+	strippedCompactions      int
+	droppedSchemes           map[string]struct{}
+	resetModes               map[FileDownloadMode]struct{}
+	droppedProviders         map[string]struct{}
+	droppedProviderFileURLs  int
+	strippedToolCalls        []MessageSanitizationToolCall
+	strippedReservedMetadata int
 }
 
 func newMessageSanitizer(options MessageSanitizationOptions) (*messageSanitizer, error) {

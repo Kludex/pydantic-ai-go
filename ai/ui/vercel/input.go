@@ -178,6 +178,10 @@ func userPrompt(parts []UIMessagePart) ([]ai.RequestPart, error) {
 			contents = append(contents, file)
 		case string(ChunkDataToolAvailability):
 			if data, ok := part.Data.(map[string]any); ok {
+				if len(contents) > 0 {
+					requestParts = append(requestParts, ai.UserPromptPart{Contents: contents})
+					contents = nil
+				}
 				requestParts = append(requestParts, toolAvailabilityPart(data))
 			}
 		default:

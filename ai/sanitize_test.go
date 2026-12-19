@@ -475,3 +475,45 @@ func TestSanitizeMessagesStripsProviderPartStateOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("unexpected stripped parts:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+func TestSanitizeMessagesStripsReservedMetadata(t *testing.T) {
+	history := []ai.ModelMessage{
+		ai.ModelRequest{
+			Parts: []ai.RequestPart{
+				ai.ToolReturnPart{
+					ToolName: "run", ToolCallID: "c1", Content: "ok",
+					Metadata: map[string]any{"__pydantic_ai__": map[string]any{"remembered": true}, "app": "kept"},
+				},
+				ai.ToolReturnPart{
+					ToolName: "run", ToolCallID: "c2", Content: "ok",
+					Metadata: map[string]any{"__pydantic_ai__": map[string]any{"remembered": true}},
+				},
+			},
+			Metadata: map[string]any{"__pydantic_ai__": map[string]any{"internal": true}, "trace": "yes"},
+		},
+		ai.ModelResponse{
+			Parts:    []ai.ResponsePart{ai.TextPart{Content: "done"}},
+			Metadata: map[string]any{"__pydantic_ai__": map[string]any{"fallback_model_id": "x"}},
+		},
+	}
+	sanitized, report, err := ai.SanitizeMessages(history, ai.MessageSanitizationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Changed() || report.StrippedReservedMetadata != 2 {
+		t.Fatalf("report = %+v, want StrippedReservedMetadata=2", report)
+	}
+	req := sanitized[0].(ai.ModelRequest)
+	if !reflect.DeepEqual(req.Metadata, map[string]any{"trace": "yes"}) {
+		t.Fatalf("request metadata = %#v", req.Metadata)
+	}
+	if !reflect.DeepEqual(req.Parts[0].(ai.ToolReturnPart).Metadata, map[string]any{"app": "kept"}) {
+		t.Fatalf("first return metadata = %#v", req.Parts[0].(ai.ToolReturnPart).Metadata)
+	}
+	if req.Parts[1].(ai.ToolReturnPart).Metadata != nil {
+		t.Fatalf("second return metadata = %#v, want nil", req.Parts[1].(ai.ToolReturnPart).Metadata)
+	}
+	if sanitized[1].(ai.ModelResponse).Metadata != nil {
+		t.Fatalf("response metadata = %#v, want nil", sanitized[1].(ai.ModelResponse).Metadata)
+	}
+}

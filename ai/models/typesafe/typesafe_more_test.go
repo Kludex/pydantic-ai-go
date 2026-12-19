@@ -3,6 +3,9 @@ package typesafe_test
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -327,9 +330,9 @@ func TestChoicesDescriptionNamesOutputRoute(t *testing.T) {
 
 func TestUnsupportedInputs(t *testing.T) {
 	model := typesafe.NewModel("jev", typesafe.WithBaseURL(":"))
-	messages := []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Contents: []ai.UserContent{ai.BinaryContent{Data: []byte("x"), MediaType: "image/png"}}}}}}
+	messages := []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Contents: []ai.UserContent{ai.BinaryContent{Data: []byte("%PDF"), MediaType: "application/pdf"}}}}}}
 	_, err := model.Request(t.Context(), messages, ai.ModelRequestParams{OutputTool: &ai.ToolDefinition{Name: "out", Schema: map[string]any{"type": "boolean", "description": "ok?"}}})
-	if err == nil || !strings.Contains(err.Error(), "files") {
+	if err == nil || !strings.Contains(err.Error(), "image") {
 		t.Fatalf("unexpected file error: %v", err)
 	}
 	for _, schema := range []map[string]any{
@@ -348,5 +351,121 @@ func TestUnsupportedInputs(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "field") {
 			t.Fatalf("expected schema error for %#v, got %v", schema, err)
 		}
+	}
+}
+
+func TestImageInput(t *testing.T) {
+	type captured struct {
+		headers     http.Header
+		contentType string
+		jsonBody    map[string]any
+		assets      map[string][]byte
+		assetTypes  map[string]string
+	}
+	var seen []captured
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		item := captured{headers: request.Header.Clone(), contentType: request.Header.Get("Content-Type")}
+		mediaType, params, err := mime.ParseMediaType(item.contentType)
+		if err != nil {
+			t.Errorf("parse content-type: %v", err)
+			return
+		}
+		if mediaType == "multipart/form-data" {
+			item.assets = map[string][]byte{}
+			item.assetTypes = map[string]string{}
+			reader := multipart.NewReader(request.Body, params["boundary"])
+			for {
+				part, err := reader.NextPart()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Errorf("read multipart: %v", err)
+					return
+				}
+				raw, err := io.ReadAll(part)
+				if err != nil {
+					t.Errorf("read part: %v", err)
+					return
+				}
+				if part.FormName() == "request" {
+					if err := json.Unmarshal(raw, &item.jsonBody); err != nil {
+						t.Errorf("unmarshal request part: %v", err)
+						return
+					}
+				} else {
+					item.assets[part.FormName()] = raw
+					item.assetTypes[part.FormName()] = part.Header.Get("Content-Type")
+				}
+			}
+		} else {
+			if err := json.NewDecoder(request.Body).Decode(&item.jsonBody); err != nil {
+				t.Errorf("decode json: %v", err)
+				return
+			}
+		}
+		seen = append(seen, item)
+		_, _ = response.Write([]byte(`{"answers":{"same":{"type":"noul","noul":0.9}},"model":"jev-1.16.0","usage":{"input_tokens":10,"output_tokens":2}}`))
+	}))
+	defer server.Close()
+
+	type verdict struct {
+		Same bool `json:"same" jsonschema:"description=Are these the same cat?"`
+	}
+	model := typesafe.NewModel("jev-1.16.0", typesafe.WithBaseURL(server.URL), typesafe.WithHTTPClient(server.Client()))
+	agent := ai.NewAgent[struct{}, verdict](model, ai.WithInstructions("Are these the same cat?"))
+	history := []ai.ModelMessage{
+		ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{Contents: []ai.UserContent{
+			ai.TextContent{Text: "Here is my cat."},
+			ai.BinaryContent{Data: []byte("first"), MediaType: "image/png"},
+		}}}},
+		ai.ModelResponse{Parts: []ai.ResponsePart{ai.TextPart{Content: "Noted."}}},
+	}
+	res, err := agent.RunParts(t.Context(), []ai.UserContent{
+		ai.TextContent{Text: "Is this the same one?"},
+		ai.BinaryContent{Data: []byte("second"), MediaType: "image/jpeg"},
+	}, struct{}{}, ai.WithMessageHistory(history), ai.WithRunModelSettings(ai.ModelSettings{
+		ExtraHeaders: map[string]string{"typesafe-danger-zone-images": "false", "X-Trace": "abc"},
+	}))
+	if err != nil || !res.Output.Same {
+		t.Fatalf("image run failed: %+v err=%v", res, err)
+	}
+	if _, err := agent.Run(t.Context(), "Is a cat a mammal?", struct{}{}); err != nil {
+		t.Fatalf("text run failed: %v", err)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("captured %d requests, want 2", len(seen))
+	}
+	imgReq, textReq := seen[0], seen[1]
+	if !reflect.DeepEqual(imgReq.headers.Values("TypeSafe-Danger-Zone-Images"), []string{"true"}) ||
+		imgReq.headers.Get("X-Trace") != "abc" {
+		t.Fatalf("unexpected image request headers: %#v", imgReq.headers)
+	}
+	wantAssets := map[string]any{
+		"<image 1>": map[string]any{"type": "image", "part": "asset-0"},
+		"<image 2>": map[string]any{"type": "image", "part": "asset-1"},
+	}
+	if !reflect.DeepEqual(imgReq.jsonBody["assets"], wantAssets) ||
+		string(imgReq.assets["asset-0"]) != "first" || imgReq.assetTypes["asset-0"] != "image/png" ||
+		string(imgReq.assets["asset-1"]) != "second" || imgReq.assetTypes["asset-1"] != "image/jpeg" {
+		t.Fatalf("unexpected multipart payload: body=%#v assets=%#v types=%#v", imgReq.jsonBody, imgReq.assets, imgReq.assetTypes)
+	}
+	if textReq.headers.Get("TypeSafe-Danger-Zone-Images") != "" || textReq.contentType != "application/json" ||
+		textReq.jsonBody["state"] != "Is a cat a mammal?" {
+		t.Fatalf("unexpected text request: headers=%#v ct=%q body=%#v", textReq.headers, textReq.contentType, textReq.jsonBody)
+	}
+
+	// Unencodable question with images fails before transport.
+	badParams := ai.ModelRequestParams{OutputTool: &ai.ToolDefinition{Name: "out", Schema: map[string]any{
+		"type": "object", "properties": map[string]any{"value": map[string]any{
+			"description": "Value?", "anyOf": []any{
+				map[string]any{"const": "a", "description": make(chan int)}, map[string]any{"const": "b"},
+			},
+		}},
+	}}}
+	if _, err := model.Request(t.Context(), []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{
+		ai.UserPromptPart{Contents: []ai.UserContent{ai.BinaryContent{Data: []byte("img"), MediaType: "image/png"}}},
+	}}}, badParams); err == nil {
+		t.Fatal("expected marshal error for unencodable multipart request")
 	}
 }

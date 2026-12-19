@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"os"
 	"strings"
 
@@ -264,7 +266,8 @@ func (model *Model) Request(
 		ModelName: model.name, ProviderName: model.providerName, ProviderURL: model.baseURL,
 		ToolCallID:       "typesafe-1",
 		BooleanThreshold: typed.booleanThreshold(), RouteThreshold: typed.routeThreshold(),
-		MaxChoiceOptions: model.maxChoiceOptions, MaxScoreLevels: model.maxScoreLevels, Call: model.call,
+		MaxChoiceOptions: model.maxChoiceOptions, MaxScoreLevels: model.maxScoreLevels,
+		SupportsImages: true, Call: model.call,
 		HandOff: func(route decision.Route) error {
 			if route.Unfillable {
 				return &UnfillableRoute{
@@ -317,9 +320,21 @@ func (model *Model) call(
 	images []ai.BinaryContent,
 	settings ai.ModelSettings,
 ) (responseBody, error) {
-	body, err := json.Marshal(map[string]any{"state": state, "questions": questions, "model": model.name})
-	if err != nil {
-		return responseBody{}, err
+	payload := map[string]any{"state": state, "questions": questions, "model": model.name}
+	var body []byte
+	contentType := "application/json"
+	if len(images) == 0 {
+		var err error
+		body, err = json.Marshal(payload)
+		if err != nil {
+			return responseBody{}, err
+		}
+	} else {
+		var err error
+		body, contentType, err = encodeMultipartRequest(payload, images)
+		if err != nil {
+			return responseBody{}, err
+		}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, model.baseURL+"/v1/systemone", bytes.NewReader(body))
 	if err != nil {
@@ -329,7 +344,7 @@ func (model *Model) call(
 	if request.Header == nil {
 		request.Header = make(http.Header)
 	}
-	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Content-Type", contentType)
 	request.Header.Set("Accept", "application/json")
 	if model.apiKey != "" {
 		request.Header.Set("Authorization", "Bearer "+model.apiKey)
@@ -341,6 +356,9 @@ func (model *Model) call(
 	}
 	for key, value := range settings.ExtraHeaders {
 		request.Header.Set(key, value)
+	}
+	if len(images) > 0 {
+		request.Header.Set("TypeSafe-Danger-Zone-Images", "true")
 	}
 	response, err := model.httpClient.Do(request)
 	if err != nil {
@@ -362,4 +380,48 @@ func (model *Model) call(
 		return responseBody{}, errors.New("typesafe: response omitted model")
 	}
 	return decoded, nil
+}
+
+func encodeMultipartRequest(payload map[string]any, images []ai.BinaryContent) ([]byte, string, error) {
+	assets := make(map[string]map[string]string, len(images))
+	for i := range images {
+		assets[fmt.Sprintf("<image %d>", i+1)] = map[string]string{
+			"type": "image",
+			"part": fmt.Sprintf("asset-%d", i),
+		}
+	}
+	payload["assets"] = assets
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, "", err
+	}
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	reqHeader := textproto.MIMEHeader{}
+	reqHeader.Set("Content-Disposition", `form-data; name="request"`)
+	reqHeader.Set("Content-Type", "application/json")
+	part, err := writer.CreatePart(reqHeader)
+	if err != nil { // pragma: no cover - bytes.Buffer writes do not fail.
+		return nil, "", err
+	}
+	if _, err := part.Write(encoded); err != nil { // pragma: no cover - bytes.Buffer writes do not fail.
+		return nil, "", err
+	}
+	for i, image := range images {
+		partName := fmt.Sprintf("asset-%d", i)
+		header := textproto.MIMEHeader{}
+		header.Set("Content-Disposition", fmt.Sprintf(`form-data; name=%q; filename=%q`, partName, partName))
+		header.Set("Content-Type", image.MediaType)
+		assetPart, err := writer.CreatePart(header)
+		if err != nil { // pragma: no cover - bytes.Buffer writes do not fail.
+			return nil, "", err
+		}
+		if _, err := assetPart.Write(image.Data); err != nil { // pragma: no cover - bytes.Buffer writes do not fail.
+			return nil, "", err
+		}
+	}
+	if err := writer.Close(); err != nil { // pragma: no cover - bytes.Buffer writes do not fail.
+		return nil, "", err
+	}
+	return buf.Bytes(), writer.FormDataContentType(), nil
 }

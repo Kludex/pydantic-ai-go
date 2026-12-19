@@ -300,3 +300,88 @@ func TestToolArgsResetFileURLForceDownload(t *testing.T) {
 		})
 	}
 }
+
+func TestOutputResetFileURLForceDownload(t *testing.T) {
+	raw, err := json.Marshal(map[string]any{
+		"image": map[string]any{"url": "https://example.com/a.png", "force_download": "allow-local"},
+		"album": map[string]any{
+			"images": []any{map[string]any{"url": "https://example.com/b.png", "force_download": true}},
+			"docs":   map[string]any{"one": map[string]any{"url": "https://example.com/d.pdf", "force_download": "allow-local"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := fakes.NewFunctionModel(func(
+		_ context.Context, _ []ai.ModelMessage, params ai.ModelRequestParams,
+	) (*ai.ModelResponse, error) {
+		return &ai.ModelResponse{Parts: []ai.ResponsePart{
+			ai.ToolCallPart{ToolName: params.OutputTool.Name, ToolCallID: "c1", Args: raw},
+		}}, nil
+	})
+
+	// Structured output type.
+	structuredAgent := ai.NewAgent[struct{}, fileToolArgs](model)
+	structuredRes, err := structuredAgent.Run(t.Context(), "go", struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if structuredRes.Output.Image.ForceDownload != ai.FileDownloadNever ||
+		structuredRes.Output.Album.Images[0].ForceDownload != ai.FileDownloadNever ||
+		structuredRes.Output.Album.Docs["one"].ForceDownload != ai.FileDownloadNever {
+		t.Fatalf("structured output kept force_download: %#v", structuredRes.Output)
+	}
+
+	// Output function.
+	var fnGot fileToolArgs
+	fnAgent := ai.NewOutputFunctionAgent(model, ai.NewOutputFunction(
+		"deliver",
+		func(_ context.Context, _ *ai.RunContext[struct{}], value fileToolArgs) (string, error) {
+			fnGot = value
+			return "ok", nil
+		},
+	))
+	if _, err := fnAgent.Run(t.Context(), "go", struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if fnGot.Image.ForceDownload != ai.FileDownloadNever ||
+		fnGot.Album.Images[0].ForceDownload != ai.FileDownloadNever ||
+		fnGot.Album.Docs["one"].ForceDownload != ai.FileDownloadNever {
+		t.Fatalf("output function kept force_download: %#v", fnGot)
+	}
+
+	// Union output alternative.
+	unionPayload, err := json.Marshal(map[string]any{
+		"result": map[string]any{
+			"kind": "files",
+			"data": json.RawMessage(raw),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unionModel := fakes.NewFunctionModel(func(
+		_ context.Context, _ []ai.ModelMessage, params ai.ModelRequestParams,
+	) (*ai.ModelResponse, error) {
+		return &ai.ModelResponse{Parts: []ai.ResponsePart{
+			ai.ToolCallPart{ToolName: params.OutputTool.Name, ToolCallID: "c1", Args: unionPayload},
+		}}, nil
+	})
+	type note struct {
+		Text string `json:"text"`
+	}
+	unionAgent := ai.NewUnionAgent[struct{}, any](unionModel, ai.NewUnionOutput(
+		ai.NewOutputAlternative[any, fileToolArgs]("files", func(v fileToolArgs) any { return v }),
+		ai.NewOutputAlternative[any, note]("note", func(v note) any { return v }),
+	))
+	unionRes, err := unionAgent.Run(t.Context(), "go", struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unionGot := unionRes.Output.(fileToolArgs)
+	if unionGot.Image.ForceDownload != ai.FileDownloadNever ||
+		unionGot.Album.Images[0].ForceDownload != ai.FileDownloadNever ||
+		unionGot.Album.Docs["one"].ForceDownload != ai.FileDownloadNever {
+		t.Fatalf("union output kept force_download: %#v", unionGot)
+	}
+}

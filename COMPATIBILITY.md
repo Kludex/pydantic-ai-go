@@ -193,6 +193,14 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `9a4dfcbc464022acb27bc1f04ed8b20757e1f8b0` | Safe downloads block Oracle (`fd00:c1::a9fe:a9fe`), Akamai (`fd00:a9fe:a9fe::1`), and OpenStack (`fe80::a9fe:a9fe`) IPv6 cloud metadata endpoints |
 | `1c6f53b3c1048a26619049592304e34ce08f856b` | Safe download `BlockedDomains` matches every IPv4 (`inet_aton`), IPv6, zone-qualified, and IPv4-embedding IPv6 spelling of a blocked IP address while `AllowedDomains` keeps exact spelling |
 | `7c1779a24e3462c2d06c386bf094a722b3c721d0` | Bedrock Converse wraps non-object JSON `toolResult` values (except `null`) in `{"return_value": ...}` so Mistral models accept them |
+| `c42354300545716520f5391ac37658944f90d242` | `workspace run` spans record `process.command_args` or `process.command_line` when instrumentation content is enabled |
+| `6e27dd2f76e91e58fefc5d2d4336136ec802c891` | `gemini-helium` accepts `MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, and `XHIGH` thinking levels on Google Gemini and Vertex AI |
+| `2c168f3a325f28419ffcdc928fb2453932e860cb` | Vercel AI user messages flush preceding text/file prompt content before a `data-tool-availability-delta` part so the delta stays behind it |
+| `d78d05eaade07f52225e95dc02175fe9a1a15da0` | `SanitizeMessages` strips framework-reserved `__pydantic_ai__` keys from `ModelRequest`, `ModelResponse`, and `ToolReturnPart` metadata and counts them in `StrippedReservedMetadata` |
+| `0c23b18c0f9b0acb7eca56f35ab8467c77e34b72` | `ai/models/typesafe` sends image inputs as multipart `/v1/systemone` `assets` with the `TypeSafe-Danger-Zone-Images: true` header |
+| `1b0316608fdf7749bfdd7eee4cd67e5d042c1ec7` | Bedrock Converse exposes `additionalModelResponseFields` on `ConverseStream` `messageStop` events too and omits gateway-only cost keys (`logfire_ai_gateway`, `pydantic_ai_gateway`) |
+| `14bce54845a69e0825a45224fd3f95e0803b4e8c` | OpenAI Responses derives generated image media types from image bytes when `output_format` is omitted, falling back to `image/png` |
+| `8a81d0c4773492fe338df7a743c30713b9c8a67f` | Structured output, output function, and union alternative decoders reset `ForceDownload` on model-chosen `FileUrl` values |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

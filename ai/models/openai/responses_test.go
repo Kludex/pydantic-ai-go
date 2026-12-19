@@ -690,6 +690,20 @@ func TestResponsesImageGenerationDefaultsAndErrors(t *testing.T) {
 
 	model = newResponsesServer(t, func(response http.ResponseWriter, _ *http.Request) {
 		_, _ = response.Write([]byte(`{"status":"completed","output":[
+			{"type":"image_generation_call","id":"jpeg-img","status":"completed","result":"/9j/AA=="},
+			{"type":"image_generation_call","id":"raw-img","status":"completed","result":"aQ=="}]}`))
+	})
+	resp, err := model.Request(t.Context(), nil, ai.ModelRequestParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Parts[1].(ai.FilePart).Content.MediaType != "image/jpeg" ||
+		resp.Parts[4].(ai.FilePart).Content.MediaType != "image/png" {
+		t.Fatalf("unexpected sniffed image media types: %#v", resp.Parts)
+	}
+
+	model = newResponsesServer(t, func(response http.ResponseWriter, _ *http.Request) {
+		_, _ = response.Write([]byte(`{"status":"completed","output":[
 			{"type":"image_generation_call","id":"image","result":"!"}]}`))
 	})
 	if _, err := model.Request(t.Context(), nil, ai.ModelRequestParams{}); err == nil ||

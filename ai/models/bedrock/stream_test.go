@@ -3,6 +3,7 @@ package bedrock_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -118,7 +119,13 @@ func TestModelStreamRequest(t *testing.T) {
 			}},
 		}},
 		&types.ConverseStreamOutputMemberContentBlockStop{Value: types.ContentBlockStopEvent{ContentBlockIndex: &index4}},
-		&types.ConverseStreamOutputMemberMessageStop{Value: types.MessageStopEvent{StopReason: types.StopReasonToolUse}},
+		&types.ConverseStreamOutputMemberMessageStop{Value: types.MessageStopEvent{
+			StopReason: types.StopReasonToolUse,
+			AdditionalModelResponseFields: document.NewLazyDocument(map[string]any{
+				"stop_sequence":      "DONE",
+				"logfire_ai_gateway": map[string]any{"cost": 0.01},
+			}),
+		}},
 		&types.ConverseStreamOutputMemberMetadata{Value: types.ConverseStreamMetadataEvent{
 			Usage:             &types.TokenUsage{InputTokens: aws.Int32(10), OutputTokens: aws.Int32(4)},
 			Metrics:           &types.ConverseStreamMetrics{LatencyMs: aws.Int64(25)},
@@ -181,7 +188,8 @@ func TestModelStreamRequest(t *testing.T) {
 		finish.Usage.OutputTokens != 4 || finish.ProviderDetails["latency_ms"] != int64(25) ||
 		finish.ProviderDetails["service_tier"] != "flex" || finish.ProviderURL != "https://bedrock.example" ||
 		finish.ProviderResponseID != "stream-request-id" || finish.ProviderDetails["performance_latency"] != "optimized" ||
-		finish.ProviderDetails["trace"].(map[string]any)["promptRouter"].(map[string]any)["invokedModelId"] != "stream-routed-model" {
+		finish.ProviderDetails["trace"].(map[string]any)["promptRouter"].(map[string]any)["invokedModelId"] != "stream-routed-model" ||
+		!reflect.DeepEqual(finish.ProviderDetails["additional_model_response_fields"], map[string]any{"stop_sequence": "DONE"}) {
 		t.Fatalf("unexpected finish event: %#v", finish)
 	}
 }
@@ -480,6 +488,12 @@ func TestMalformedStreamEvents(t *testing.T) {
 		{name: "nil stop", events: []types.ConverseStreamOutput{
 			(*types.ConverseStreamOutputMemberMessageStop)(nil),
 		}, match: "nil message stop"},
+		{name: "unencodable stop additional fields", events: []types.ConverseStreamOutput{
+			&types.ConverseStreamOutputMemberMessageStop{Value: types.MessageStopEvent{
+				StopReason:                    types.StopReasonEndTurn,
+				AdditionalModelResponseFields: document.NewLazyDocument(map[string]any{"": 1}),
+			}},
+		}, match: "encode additional response fields"},
 		{name: "nil metadata", events: []types.ConverseStreamOutput{
 			(*types.ConverseStreamOutputMemberMetadata)(nil),
 		}, match: "nil metadata"},

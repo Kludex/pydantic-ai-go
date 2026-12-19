@@ -1182,6 +1182,30 @@ func TestWarnsAboutIgnoredParallelToolCalls(t *testing.T) {
 	}
 }
 
+func TestGatewayOnlyAdditionalModelResponseFieldsOmitted(t *testing.T) {
+	client := &fakeClient{converse: func(
+		*bedrockruntime.ConverseInput, ...func(*bedrockruntime.Options),
+	) (*bedrockruntime.ConverseOutput, error) {
+		return &bedrockruntime.ConverseOutput{
+			Output: &types.ConverseOutputMemberMessage{Value: types.Message{
+				Role:    types.ConversationRoleAssistant,
+				Content: []types.ContentBlock{&types.ContentBlockMemberText{Value: "ok"}},
+			}},
+			StopReason: types.StopReasonEndTurn,
+			AdditionalModelResponseFields: document.NewLazyDocument(map[string]any{
+				"pydantic_ai_gateway": map[string]any{"cost": 0.02},
+			}),
+		}, nil
+	}}
+	response, err := bedrock.NewModel("model", bedrock.WithClient(client)).Request(t.Context(), nil, ai.ModelRequestParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := response.ProviderDetails["additional_model_response_fields"]; exists {
+		t.Fatalf("gateway-only additional fields should be omitted: %#v", response.ProviderDetails)
+	}
+}
+
 func TestStopSequencesDroppedForModelsThatRejectThem(t *testing.T) {
 	for _, test := range []struct {
 		model   string

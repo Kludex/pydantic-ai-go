@@ -307,6 +307,7 @@ func (r *run[Deps, Output]) decodeOutputBytes(raw []byte) (decodedOutput, error)
 	if err := json.Unmarshal(raw, &output); err != nil {
 		return decodedOutput{}, &outputDecodeError{err: err}
 	}
+	resetFileURLForceDownload(reflect.ValueOf(&output).Elem())
 	return decodedOutput{value: output}, nil
 }
 

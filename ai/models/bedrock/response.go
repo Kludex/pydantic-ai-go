@@ -7,6 +7,7 @@ import (
 
 	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
+	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
@@ -116,18 +117,35 @@ func convertResponse(model *Model, output *bedrockruntime.ConverseOutput) (*ai.M
 		response.ProviderDetails["performance_latency"] = string(output.PerformanceConfig.Latency)
 	}
 	if output.AdditionalModelResponseFields != nil {
-		encoded, err := output.AdditionalModelResponseFields.MarshalSmithyDocument()
+		fields, err := exposedAdditionalModelResponseFields(output.AdditionalModelResponseFields)
 		if err != nil {
-			return nil, fmt.Errorf("bedrock: encode additional response fields: %w", err)
+			return nil, err
 		}
-		var fields any
-		_ = json.Unmarshal(encoded, &fields)
-		response.ProviderDetails["additional_model_response_fields"] = fields
+		if fields != nil {
+			response.ProviderDetails["additional_model_response_fields"] = fields
+		}
 	}
 	if output.Trace != nil {
 		response.ProviderDetails["trace"] = bedrockMetadataValue(output.Trace)
 	}
 	return response, nil
+}
+
+func exposedAdditionalModelResponseFields(doc document.Interface) (any, error) {
+	encoded, err := doc.MarshalSmithyDocument()
+	if err != nil {
+		return nil, fmt.Errorf("bedrock: encode additional response fields: %w", err)
+	}
+	var fields any
+	_ = json.Unmarshal(encoded, &fields)
+	if mapping, ok := fields.(map[string]any); ok {
+		delete(mapping, "logfire_ai_gateway")
+		delete(mapping, "pydantic_ai_gateway")
+		if len(mapping) == 0 {
+			return nil, nil
+		}
+	}
+	return fields, nil
 }
 
 func bedrockToolResultContent(blocks []types.ToolResultContentBlock) (any, error) {

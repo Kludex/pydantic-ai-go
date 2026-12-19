@@ -218,7 +218,13 @@ func (w *Workspace) Run(ctx context.Context, command WorkspaceCommand) (result C
 	if !ok {
 		return CommandResult{}, ErrWorkspaceUnsupported
 	}
-	ctx, span, finish := w.startSpan(ctx, "run", "")
+	var commandAttr attribute.KeyValue
+	if command.Shell != "" {
+		commandAttr = attribute.String("process.command_line", command.Shell)
+	} else {
+		commandAttr = attribute.StringSlice("process.command_args", command.Args)
+	}
+	ctx, span, finish := w.startSpan(ctx, "run", "", commandAttr)
 	defer func() { finish(err) }()
 	if _, wrapped := w.backend.(*Workspace); command.Dir == "" || wrapped {
 		result, err = backend.Run(ctx, command)

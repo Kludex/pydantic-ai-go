@@ -10,6 +10,7 @@ func (state *messageSanitizer) report() MessageSanitizationReport {
 		DroppedUploadedFileProviders: sortedSet(state.droppedProviders),
 		DroppedProviderFileURLs:      state.droppedProviderFileURLs,
 		StrippedToolCalls:            slices.Clone(state.strippedToolCalls),
+		StrippedReservedMetadata:     state.strippedReservedMetadata,
 	}
 }
 

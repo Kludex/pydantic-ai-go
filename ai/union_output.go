@@ -69,6 +69,7 @@ func newOutputAlternative[Output, Value any](
 			if err := json.Unmarshal(raw, &value); err != nil {
 				return nil, err
 			}
+			resetFileURLForceDownload(reflect.ValueOf(&value).Elem())
 			return value, nil
 		},
 		process: func(value any) (Output, error) {

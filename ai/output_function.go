@@ -43,6 +43,7 @@ func NewOutputFunction[Deps, Value, Output any](
 			if err := json.Unmarshal(raw, &value); err != nil {
 				return nil, err
 			}
+			resetFileURLForceDownload(reflect.ValueOf(&value).Elem())
 			return value, nil
 		},
 		process: func(ctx context.Context, runContext *RunContext[Deps], value any) (Output, error) {

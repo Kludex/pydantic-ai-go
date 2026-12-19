@@ -335,6 +335,7 @@ func TestWorkspaceOperationsAreTraced(t *testing.T) {
 			}
 
 			var names []string
+			runIndex := 0
 			for _, span := range exporter.GetSpans() {
 				if !strings.HasPrefix(span.Name, "workspace ") {
 					continue
@@ -348,6 +349,19 @@ func TestWorkspaceOperationsAreTraced(t *testing.T) {
 					if _, hasPath := attrs["file.path"]; hasPath {
 						t.Fatalf("run span leaked file.path: %+v", attrs)
 					}
+					_, hasArgs := attrs["process.command_args"]
+					_, hasLine := attrs["process.command_line"]
+					if includeContent {
+						if runIndex == 0 && (!hasArgs || !slices.Equal(attrs["process.command_args"].([]string), []string{"sh", "-c", "exit 3"}) || hasLine) {
+							t.Fatalf("argv run attrs = %+v", attrs)
+						}
+						if runIndex == 1 && (attrs["process.command_line"] != "exit 4" || hasArgs) {
+							t.Fatalf("shell run attrs = %+v", attrs)
+						}
+					} else if hasArgs || hasLine {
+						t.Fatalf("run span leaked command with includeContent=false: %+v", attrs)
+					}
+					runIndex++
 					continue
 				}
 				_, hasPath := attrs["file.path"]

@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
+	"github.com/Kludex/pydantic-ai-go/ai/images"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/download"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/inlinesystem"
 )
@@ -1520,11 +1521,15 @@ func responsesGeneratedImage(itemID, encoded, outputFormat string) (ai.FilePart,
 	if err != nil {
 		return ai.FilePart{}, fmt.Errorf("openai: decode generated image: %w", err)
 	}
+	mediaType := "image/" + outputFormat
 	if outputFormat == "" {
-		outputFormat = "png"
+		mediaType = images.MediaTypeFromBytes(data)
+		if mediaType == "" {
+			mediaType = "image/png"
+		}
 	}
 	return ai.FilePart{
-		Content: ai.BinaryContent{Data: data, MediaType: "image/" + outputFormat},
+		Content: ai.BinaryContent{Data: data, MediaType: mediaType},
 		ID:      itemID, ProviderName: "openai",
 	}, nil
 }

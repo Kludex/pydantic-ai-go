@@ -497,8 +497,8 @@ func TestTypeSafeHistoryAndRouteFallbacks(t *testing.T) {
 		t.Fatalf("unexpected empty history error: %v", err)
 	}
 	if _, err := model.Request(t.Context(), []ai.ModelMessage{ai.ModelResponse{Parts: []ai.ResponsePart{
-		ai.FilePart{Content: ai.BinaryContent{Data: []byte("x"), MediaType: "image/png"}},
-	}}}, valid); err == nil || !strings.Contains(err.Error(), "files") {
+		ai.FilePart{Content: ai.BinaryContent{Data: []byte("%PDF"), MediaType: "application/pdf"}},
+	}}}, valid); err == nil || !strings.Contains(err.Error(), "image") {
 		t.Fatalf("unexpected file history error: %v", err)
 	}
 

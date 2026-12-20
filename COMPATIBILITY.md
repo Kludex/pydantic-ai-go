@@ -201,6 +201,7 @@ The port includes these applicable changes through the baseline recorded in `.up
 | `1b0316608fdf7749bfdd7eee4cd67e5d042c1ec7` | Bedrock Converse exposes `additionalModelResponseFields` on `ConverseStream` `messageStop` events too and omits gateway-only cost keys (`logfire_ai_gateway`, `pydantic_ai_gateway`) |
 | `14bce54845a69e0825a45224fd3f95e0803b4e8c` | OpenAI Responses derives generated image media types from image bytes when `output_format` is omitted, falling back to `image/png` |
 | `8a81d0c4773492fe338df7a743c30713b9c8a67f` | Structured output, output function, and union alternative decoders reset `ForceDownload` on model-chosen `FileUrl` values |
+| `534f298add2f4a4fd7cf829519b4ea7e791d8978` | Anthropic labels force-downloaded `ImageURL` content from its explicit override (when it differs from the URL's implied type), else sniffed image bytes (PNG, JPEG, WebP, GIF87a/GIF89a), else the URL's implied media type |
 
 Go keeps its existing tool-search limit contract: zero selects ten results and negative values are rejected. It does not adopt Python's negative slice behavior. Portable caching uses a typed configuration instead of Python's boolean/string/dictionary union. Nil is unset, an empty `CacheConfig` enables caching, and `CacheRetentionDisabled` disables it.
 

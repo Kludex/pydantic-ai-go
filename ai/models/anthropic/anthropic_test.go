@@ -3,6 +3,7 @@ package anthropic_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1336,6 +1337,135 @@ func TestDownloadedFileContent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestImageURLForceDownloadMediaType(t *testing.T) {
+	pngBytes := []byte("\x89PNG\r\n\x1a\n")
+	jpegBytes := []byte("\xff\xd8\xff\xe0")
+	webpBytes := []byte("RIFF\x00\x00\x00\x00WEBP")
+	gif89aBytes := []byte("GIF89a")
+	gif87aBytes := []byte("GIF87a")
+	opaqueBytes := []byte("opaque")
+
+	for _, test := range []struct {
+		name        string
+		path        string
+		explicit    string
+		contentType string
+		content     []byte
+		wantType    string
+	}{
+		{
+			name: "png behind jpg url", path: "/photo.jpg",
+			contentType: "image/png", content: pngBytes, wantType: "image/png",
+		},
+		{
+			name: "webp bytes", path: "/photo.jpg",
+			contentType: "image/webp; charset=binary", content: webpBytes, wantType: "image/webp",
+		},
+		{
+			name: "no extension", path: "/render?id=42",
+			contentType: "image/png", content: pngBytes, wantType: "image/png",
+		},
+		{
+			name: "server type contradicts bytes", path: "/logo.png",
+			contentType: "image/webp", content: pngBytes, wantType: "image/png",
+		},
+		{
+			name: "bytes contradict url and server", path: "/logo.png",
+			contentType: "image/png", content: jpegBytes, wantType: "image/jpeg",
+		},
+		{
+			name: "generic server type falls back to url", path: "/photo.jpg",
+			contentType: "application/octet-stream", content: opaqueBytes, wantType: "image/jpeg",
+		},
+		{
+			name: "non-image server type falls back to url", path: "/photo.jpg",
+			contentType: "text/html", content: opaqueBytes, wantType: "image/jpeg",
+		},
+		{
+			name: "gif89a behind gif url", path: "/anim.gif",
+			contentType: "image/jpeg", content: gif89aBytes, wantType: "image/gif",
+		},
+		{
+			name: "gif89a behind jpg url", path: "/photo.jpg",
+			contentType: "image/gif", content: gif89aBytes, wantType: "image/gif",
+		},
+		{
+			name: "gif87a behind jpg url", path: "/photo.jpg",
+			contentType: "image/jpeg", content: gif87aBytes, wantType: "image/gif",
+		},
+		{
+			name: "explicit differs from url", path: "/logo.png", explicit: "image/jpeg",
+			contentType: "image/png", content: pngBytes, wantType: "image/jpeg",
+		},
+		{
+			name: "explicit without extension", path: "/render?id=42", explicit: "image/jpeg",
+			contentType: "image/png", content: pngBytes, wantType: "image/jpeg",
+		},
+		{
+			name: "explicit equals url lets bytes win", path: "/photo.jpg", explicit: "image/jpeg",
+			contentType: "image/png", content: pngBytes, wantType: "image/png",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fileServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", test.contentType)
+				_, _ = w.Write(test.content)
+			}))
+			defer fileServer.Close()
+
+			var body map[string]any
+			model := newServer(t, func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				_, _ = w.Write([]byte(`{"model":"m","content":[{"type":"text","text":"ok"}],"usage":{}}`))
+			})
+
+			messages := []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{
+				Contents: []ai.UserContent{ai.ImageURL{
+					URL:           fileServer.URL + test.path,
+					MediaType:     test.explicit,
+					ForceDownload: ai.FileDownloadAllowLocal,
+				}},
+			}}}}
+			if _, err := model.Request(t.Context(), messages, ai.ModelRequestParams{}); err != nil {
+				t.Fatal(err)
+			}
+			source := body["messages"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)["source"].(map[string]any)
+			if source["media_type"] != test.wantType || source["data"] != base64.StdEncoding.EncodeToString(test.content) {
+				t.Fatalf("unexpected image source: %#v, want media_type=%q", source, test.wantType)
+			}
+		})
+	}
+
+	t.Run("unrecognized bytes without url extension fails before request", func(t *testing.T) {
+		fileServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(opaqueBytes)
+		}))
+		defer fileServer.Close()
+
+		called := false
+		model := newServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			called = true
+			_, _ = w.Write([]byte(`{"model":"m","content":[{"type":"text","text":"ok"}],"usage":{}}`))
+		})
+		messages := []ai.ModelMessage{ai.ModelRequest{Parts: []ai.RequestPart{ai.UserPromptPart{
+			Contents: []ai.UserContent{ai.ImageURL{
+				URL:           fileServer.URL + "/render?id=42",
+				ForceDownload: ai.FileDownloadAllowLocal,
+			}},
+		}}}}
+		if _, err := model.Request(t.Context(), messages, ai.ModelRequestParams{}); err == nil ||
+			!strings.Contains(err.Error(), "cannot infer media type") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if called {
+			t.Fatal("model request should not have been sent")
+		}
+	})
 }
 
 func TestAnthropicCachePoints(t *testing.T) {

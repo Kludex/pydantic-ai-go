@@ -17,6 +17,7 @@ import (
 	"time"
 
 	ai "github.com/Kludex/pydantic-ai-go/ai"
+	"github.com/Kludex/pydantic-ai-go/ai/images"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/compaction"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/contextwindow"
 	"github.com/Kludex/pydantic-ai-go/ai/internal/download"
@@ -639,13 +640,13 @@ func convertUserPrompt(ctx context.Context, p ai.UserPromptPart) ([]contentBlock
 				})
 				continue
 			}
-			mediaType, err := item.ResolvedMediaType()
-			if err != nil {
-				return nil, err
-			}
 			downloaded, err := download.Fetch(
 				ctx, item.URL, item.ForceDownload == ai.FileDownloadAllowLocal,
 			)
+			if err != nil {
+				return nil, err
+			}
+			mediaType, err := anthropicDownloadedImageMediaType(item, downloaded.Data)
 			if err != nil {
 				return nil, err
 			}
@@ -703,6 +704,22 @@ func convertUserPrompt(ctx context.Context, p ai.UserPromptPart) ([]contentBlock
 		}
 	}
 	return blocks, nil
+}
+
+func anthropicDownloadedImageMediaType(item ai.ImageURL, data []byte) (string, error) {
+	urlMediaType, urlErr := ai.ImageURL{URL: item.URL}.ResolvedMediaType()
+	// An explicit media type that differs from what the URL implies wins; one matching the URL
+	// cannot be distinguished from an inferred type restored from serialized history.
+	if item.MediaType != "" && (urlErr != nil || item.MediaType != urlMediaType) {
+		return item.MediaType, nil
+	}
+	if sniffed := images.MediaTypeFromBytes(data); sniffed != "" {
+		return sniffed, nil
+	}
+	if len(data) >= 6 && (string(data[:6]) == "GIF87a" || string(data[:6]) == "GIF89a") {
+		return "image/gif", nil
+	}
+	return item.ResolvedMediaType()
 }
 
 func anthropicBinaryBlock(data []byte, mediaType string) (contentBlock, error) {
